@@ -97,7 +97,7 @@ class TestHttpErrors:
         ("response", "expected"),
         [
             pytest.param(FakeResponse(401), "invalid API key or secret", id="401"),
-            pytest.param(FakeResponse(403), "sufficient permissions", id="403"),
+            pytest.param(FakeResponse(403), "needs the privilege 'System: Firmware'", id="403"),
             pytest.param(FakeResponse(500), "HTTP error code was 500", id="500"),
             pytest.param(FakeResponse(valid_json=False), "not valid JSON", id="no-json"),
             pytest.param(FakeResponse(302), "redirected", id="redirect"),
