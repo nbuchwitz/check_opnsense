@@ -675,6 +675,22 @@ class LoadCheck(CheckOPNsense):
             self.check_message = "Load is ok."
 
 
+def hostname_type(value: str) -> str:
+    """Reject URLs and empty hostnames."""
+    if not value.strip() or "/" in value:
+        raise argparse.ArgumentTypeError("must be a hostname or IP address")
+
+    return value.strip()
+
+
+def timeout_type(value: str) -> int:
+    """Accept a positive number of seconds."""
+    if not value.isdecimal() or int(value) < 1:
+        raise argparse.ArgumentTypeError("must be a positive number of seconds")
+
+    return int(value)
+
+
 def split_list(value: str) -> List[str]:
     """Split a comma separated option value into its entries."""
     return [item.strip() for item in value.split(",") if item.strip()]
@@ -692,7 +708,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
     api_opts = p.add_argument_group("API Options")
 
-    api_opts.add_argument("-H", "--hostname", required=True, help="OPNsense hostname or ip address")
+    api_opts.add_argument(
+        "-H",
+        "--hostname",
+        required=True,
+        type=hostname_type,
+        help="OPNsense hostname or ip address",
+    )
     api_opts.add_argument(
         "-p",
         "--port",
@@ -718,7 +740,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "-t",
         "--timeout",
         dest="timeout",
-        type=int,
+        type=timeout_type,
         default=CHECK_API_TIMEOUT,
         help=f"API request timeout in seconds (default: {CHECK_API_TIMEOUT})",
     )
