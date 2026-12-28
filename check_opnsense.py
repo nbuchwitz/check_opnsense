@@ -950,6 +950,32 @@ class TemperatureCheck(CheckOPNsense):
             self.check_message = f"Highest temperature is {highest} °C"
 
 
+class UptimeCheck(CheckOPNsense):
+    """Check the uptime."""
+
+    name = "uptime"
+    endpoint = "diagnostics/system/system_time"
+    privilege = "Lobby: Dashboard"
+    # Seconds
+    defaults = (None, None)
+    lower = True
+
+    def run(self, data: Dict) -> None:
+        """Evaluate the system time response."""
+        # "12 days, 03:04:05" with "days" translated, or "03:04:05"
+        time_format = r"(?:(\d+) [^\d,]+, )?([01]\d|2[0-3]):([0-5]\d):([0-5]\d)"
+        match = re.fullmatch(time_format, data["uptime"])
+        if not match:
+            raise ValueError(f"invalid uptime '{data['uptime']}'")
+
+        days, hours, minutes, seconds = (int(number or 0) for number in match.groups())
+        uptime = ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+        self.check_result = self.evaluate(uptime)
+        self.check_message = f"Uptime is {data['uptime']}"
+        self.add_perfdata("uptime", uptime, "s", thresholds=True, minimum=0)
+
+
 def check_setup(options: argparse.Namespace) -> NoReturn:
     """Test the connection and which modes the API user may use."""
     modes = [CHECKS[options.mode]] if options.mode else list(CHECKS.values())
