@@ -663,6 +663,13 @@ class LoadCheck(CheckOPNsense):
             self.check_message = "Load is ok."
 
 
+def read_credentials(filename: str) -> Dict[str, str]:
+    """Read the key file downloaded from OPNsense."""
+    with open(filename, encoding="utf-8") as file:
+        entries = (line.partition("=") for line in file)
+        return {name.strip(): value.strip() for name, _, value in entries}
+
+
 def hostname_type(value: str) -> str:
     """Reject URLs and empty hostnames."""
     if not value.strip() or "/" in value:
@@ -725,16 +732,19 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         type=int,
     )
     api_opts.add_argument(
+        "--credentials-file",
+        metavar="FILE",
+        help="File with the API key and secret, as downloaded from the OPNsense user manager",
+    )
+    api_opts.add_argument(
         "--api-key",
-        dest="api_key",
-        default=os.environ.get("OPNSENSE_API_KEY"),
-        help="API key (See OPNsense user manager), defaults to $OPNSENSE_API_KEY",
+        help="API key, defaults to $OPNSENSE_API_KEY. "
+        "Visible in the process list, prefer --credentials-file",
     )
     api_opts.add_argument(
         "--api-secret",
-        dest="api_secret",
-        default=os.environ.get("OPNSENSE_API_SECRET"),
-        help="API secret (See OPNsense user manager), defaults to $OPNSENSE_API_SECRET",
+        help="API secret, defaults to $OPNSENSE_API_SECRET. "
+        "Visible in the process list, prefer --credentials-file",
     )
     api_opts.add_argument(
         "-t",
@@ -822,17 +832,36 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     except re.error as e:
         p.error(f"--filter-regex is not a valid regular expression: {e}")
 
-    # Credentials may come from the environment instead, to keep them out of the process list
-    for option, variable in (
-        ("api_key", "OPNSENSE_API_KEY"),
-        ("api_secret", "OPNSENSE_API_SECRET"),
-    ):
-        if not getattr(options, option):
-            flag = option.replace("_", "-")
-            p.error(f"--{flag} is required unless {variable} is set")
-
+    load_credentials(p, options)
     validate_thresholds(p, options)
     return options
+
+
+def load_credentials(p: CheckArgumentParser, options: argparse.Namespace) -> None:
+    """Complete the credentials from the file or the environment."""
+    if options.credentials_file is not None:
+        if options.api_key or options.api_secret:
+            p.error("--credentials-file can not be combined with --api-key and --api-secret")
+
+        try:
+            credentials = read_credentials(options.credentials_file)
+        except (OSError, ValueError) as e:
+            reason = getattr(e, "strerror", None) or "not a text file"
+            p.error(f"Could not read '{options.credentials_file}': {reason}")
+
+        options.api_key = credentials.get("key")
+        options.api_secret = credentials.get("secret")
+        if not options.api_key or not options.api_secret:
+            p.error(f"'{options.credentials_file}' must contain the lines key=... and secret=...")
+        return
+
+    options.api_key = options.api_key or os.environ.get("OPNSENSE_API_KEY")
+    options.api_secret = options.api_secret or os.environ.get("OPNSENSE_API_SECRET")
+    if not options.api_key or not options.api_secret:
+        p.error(
+            "API key and secret are required, either with --credentials-file, "
+            "$OPNSENSE_API_KEY and $OPNSENSE_API_SECRET or --api-key and --api-secret"
+        )
 
 
 def validate_thresholds(p: CheckArgumentParser, options: argparse.Namespace) -> None:
