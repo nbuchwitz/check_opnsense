@@ -121,6 +121,8 @@ class GatewayCheck(CheckOPNsense):
 
     name = "gateways"
     endpoint = "routes/gateway/status"
+    privilege = "System: Gateways"
+    items = "gateways"
     data_error = "No gateway data received."
 
     def run(self, data: Dict) -> None:
@@ -140,18 +142,24 @@ These come from the base class:
 | Name | What it is for |
 |---|---|
 | `endpoint`, `method` | what to fetch and how, the result is passed to `run()` |
-| `defaults` | `(warning, critical)` to fall back to, read by `self.thresholds()` |
+| `privilege` | the privilege the endpoint needs, as named in the user manager |
+| `defaults` | default `(warning, critical)`. Without it the mode rejects `-w` and `-c` |
+| `lower` | `True` to alert on low values |
+| `items` | what the mode looks at. Finding none is UNKNOWN |
 | `data_error` | the message to report when the response cannot be read |
 | `self.add(state, detail)` | record one item and raise the overall result to match |
+| `self.raise_result(state)` | raise the overall result without an item |
 | `self.counts`, `self.num_items` | how many items ended up in each state |
-| `self.filtered(*names)` | whether `--filter`, `--filter-regex` or `--include` skips an item, and remembers it for `-v` |
-| `self.evaluate(value, warning, critical)` | turn a value into a state |
-| `self.perfdata`, `self.check_message` | the perfdata entries and the summary line |
+| `self.filtered(*names)` | whether `--filter`, `--filter-regex` or `--include` skips an item. All names are matched, `-v` shows the first one |
+| `self.evaluate(value)` | compare a value with the thresholds |
+| `self.add_perfdata(label, value, unit, thresholds=True)` | add a value to the performance data |
+| `self.check_message` | the summary line |
 
 A mode must not report OK when it could not read its data. You do not have to handle that yourself,
 just let the error out of `run()`: anything listed in `DATA_ERRORS` comes back as UNKNOWN with your
 `data_error` message. An empty response counts as unreadable too, otherwise a mode that got no items
-at all ends up looking like one that found nothing wrong.
+at all ends up looking like one that found nothing wrong. Set `items` as well,
+then a mode without any items is UNKNOWN.
 
 A few more things worth doing:
 
@@ -159,9 +167,11 @@ A few more things worth doing:
   them
 * call `self.filtered()` on anything somebody might want to skip
 * emit perfdata, or the values cannot be graphed
+* look up the possible values in the
+  [source of the API](https://github.com/opnsense/core/tree/master/src/opnsense/mvc/app/controllers/OPNsense)
 * add a response to `tests/api_responses.py`, plus tests for the good case, the alerting case and a
   broken response
-* add an example to the README, copied from what the check really prints
+* add the mode to the tables in the README, with an example of its output
 
 ## Styleguides
 ### Commit Messages
