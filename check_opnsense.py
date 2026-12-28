@@ -686,6 +686,51 @@ class LoadCheck(CheckOPNsense):
             self.check_message = "Load is ok."
 
 
+class GatewaysCheck(CheckOPNsense):
+    """Check the gateways."""
+
+    name = "gateways"
+    endpoint = "routes/gateway/status"
+    privilege = "System: Gateways"
+    items = "gateways"
+
+    STATES = {
+        "none": CheckState.OK,
+        "delay": CheckState.WARNING,
+        "loss": CheckState.WARNING,
+        "delay+loss": CheckState.WARNING,
+        "down": CheckState.CRITICAL,
+        "force_down": CheckState.CRITICAL,
+    }
+
+    def run(self, data: Dict) -> None:
+        """Evaluate the gateway status response."""
+        problems = []
+
+        for gateway in data["items"]:
+            name = gateway["name"]
+            if self.filtered(name):
+                continue
+
+            state = self.STATES.get(gateway["status"], CheckState.UNKNOWN)
+            details = f"{name} is {gateway['status_translated']}"
+            # "12.3 ms", or "~" without monitoring
+            for key, unit in (("loss", "%"), ("delay", "ms")):
+                if gateway[key] != "~":
+                    details += f", {key} {gateway[key]}"
+                    value = float(gateway[key].split()[0])
+                    self.add_perfdata(f"{name}_{key}", value, unit, minimum=0)
+
+            self.add(state, details)
+            if state is not CheckState.OK:
+                problems.append(name)
+
+        if problems:
+            self.check_message = f"Gateways with problems: {', '.join(problems)}"
+        else:
+            self.check_message = f"{self.num_items} gateway(s) are online"
+
+
 def check_setup(options: argparse.Namespace) -> NoReturn:
     """Test the connection and which modes the API user may use."""
     modes = [CHECKS[options.mode]] if options.mode else list(CHECKS.values())

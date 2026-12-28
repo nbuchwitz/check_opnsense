@@ -147,3 +147,23 @@ def firmware(
         "reinstall_packages": pkgs(reinstall),
         "remove_packages": pkgs(remove),
     }
+
+
+def gateway(
+    name: str, status: str = "none", loss: str = "0.0 %", delay: str = "12.3 ms"
+) -> Dict[str, Any]:
+    """Build a single entry of a routes/gateway/status response."""
+    return {
+        "name": name,
+        "address": "192.0.2.1",
+        "status": status,
+        "status_translated": {"none": "Online", "down": "Offline"}.get(status, status),
+        "loss": loss,
+        "delay": delay,
+        "stddev": "0.1 ms",
+    }
+
+
+def gateways(*items: Dict[str, Any]) -> Dict[str, Any]:
+    """Build a routes/gateway/status response."""
+    return {"items": list(items), "status": "ok" if items else "failed"}
