@@ -96,7 +96,7 @@ Copy `check_opnsense.py` to the plugin directory and install the Python module:
 ## API user
 
 1. Create a user for the monitoring in *System: Access: Users*.
-2. Assign the [privileges](#privileges) of the modes you want to use.
+2. Assign `System: Deny config write` and the [privileges](#privileges) of the modes you want to use.
 3. Add an API key. OPNsense downloads the [key file](#key-file), you cannot retrieve the secret later.
 
 ### Privileges
@@ -116,10 +116,15 @@ Copy `check_opnsense.py` to the plugin directory and install the Python module:
 | `System: Trust: Certificates` | `certificate` |
 | `VPN: WireGuard: Status` | `wireguard` |
 
-Some privileges allow more than monitoring, also to anyone who gets the key:
+**Always assign `System: Deny config write` as well.** It makes the configuration read-only for the API user and does not affect the checks.
 
-- `System: Firmware` includes installing packages, rebooting and powering off.
-- `Status: Services`, `Status: IPsec`, `Status: OpenVPN` and `VPN: WireGuard: Status` include stopping services or disconnecting tunnels.
+Even then, these privileges allow more than monitoring, also to anyone who gets the key:
+
+- `System: Firmware`: install packages, reboot and power off
+- `Status: Services`, `Status: IPsec`, `Status: OpenVPN` and `VPN: WireGuard: Status`: stop services or disconnect tunnels
+- `Status: Interfaces`: reset interfaces
+- `Interfaces: Virtual IPs: Status`: change the CARP status
+- `System: Trust: Certificates`: export private keys
 
 Leave out these modes if you do not want this, or use a second user for `updates`.
 
