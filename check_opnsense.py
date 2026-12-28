@@ -25,22 +25,21 @@
 
 """OPNsense monitoring check command for various monitoring systems like Icinga and others."""
 
+import argparse
 import os
 import re
 import sys
+from enum import Enum
 from typing import Dict, List, NoReturn, Optional, Sequence, Tuple, Type
 
 try:
-    import argparse
-    from enum import Enum
-
     import requests
     import urllib3
     from urllib3.exceptions import InsecureRequestWarning
 
 except ImportError as e:
-    print(f"Missing python module: {e.msg}")
-    sys.exit(255)
+    print(f"[UNKNOWN] Missing python module: {e}")
+    sys.exit(3)
 
 # Default timeout for API requests in seconds
 CHECK_API_TIMEOUT = 30
