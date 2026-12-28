@@ -19,6 +19,7 @@ def toy_check():
         endpoint = "toys/status"
         defaults = (2.0, 3.0)
         data_error = "No toy data received."
+        items = "toys"
 
         def run(self, data: Dict) -> None:
             """Evaluate the toy response."""
@@ -89,9 +90,9 @@ def test_filter_applies_without_extra_work(toy_check, capsys):
     payload = {"items": [{"name": "ball", "wear": 9}]}
     state, output = run_toy(payload, "-f", "ball", "-v", capsys=capsys)
 
-    assert state is CheckState.OK
-    assert "0 toy(s) checked" in output
-    assert "[FILTER] ball is excluded by --filter" in output
+    assert state is CheckState.UNKNOWN
+    assert "No toys found (1 excluded)" in output
+    assert "[FILTER] ball is excluded" in output
 
 
 def test_unreadable_data_reports_the_declared_message(toy_check, capsys):
@@ -99,6 +100,13 @@ def test_unreadable_data_reports_the_declared_message(toy_check, capsys):
 
     assert state is CheckState.UNKNOWN
     assert "No toy data received." in output
+
+
+def test_finding_nothing_is_unknown(toy_check, capsys):
+    state, output = run_toy({"items": []}, capsys=capsys)
+
+    assert state is CheckState.UNKNOWN
+    assert output == "[UNKNOWN] No toys found"
 
 
 def test_unknown_does_not_hide_a_problem(build_check):

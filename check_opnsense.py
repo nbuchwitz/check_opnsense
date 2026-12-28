@@ -109,6 +109,8 @@ class CheckOPNsense:
     method = "get"
     #: Warning and critical threshold to use when none are given on the command line
     defaults: Optional[Tuple[float, float]] = None
+    #: What the check looks at. Finding none is UNKNOWN.
+    items = ""
     #: Reported when the response cannot be read
     data_error = "Unexpected data received from OPNsense API"
 
@@ -130,10 +132,16 @@ class CheckOPNsense:
 
     def check_output(self) -> NoReturn:
         """Print the check result and exit."""
+        if self.items and not self.check_details:
+            self.check_result = CheckState.UNKNOWN
+            self.check_message = f"No {self.items} found"
+            self.perfdata = []
+            if self.filtered_items:
+                self.check_message += f" ({len(self.filtered_items)} excluded)"
+
         if self.options.verbose and self.filtered_items:
             self.check_details.append("--- FILTERED ---")
-            for item in self.filtered_items:
-                self.check_details.append(f"[FILTER] {item} is excluded by --filter")
+            self.check_details += [f"[FILTER] {item} is excluded" for item in self.filtered_items]
 
         message = "\n".join([self.check_message, *self.check_details])
         exit_with_state(self.check_result, message, self.perfdata)
@@ -231,7 +239,7 @@ class CheckOPNsense:
             return True
 
         if self.options.filter_regex and any(
-            self.options.filter_regex.search(name) for name in names if name
+            self.options.filter_regex.search(name) for name in names
         ):
             return True
 
@@ -240,12 +248,16 @@ class CheckOPNsense:
             name in self.options.include for name in names
         )
 
-    def filtered(self, *names: str) -> bool:
-        """Tell whether an item is excluded from the check, remembering it if it is."""
-        if not self.excluded(names):
+    def filtered(self, *names: Optional[str]) -> bool:
+        """Tell whether an item is excluded from the check, remembering it if it is.
+
+        All names are matched, the first one is shown to the user.
+        """
+        known_names = [name for name in names if name]
+        if not self.excluded(known_names):
             return False
 
-        self.filtered_items.append(names[0])
+        self.filtered_items.append(known_names[0] if known_names else "unnamed item")
         return True
 
     def thresholds(self) -> Tuple[float, float]:
@@ -366,6 +378,7 @@ class InterfacesCheck(CheckOPNsense):
 
     name = "interfaces"
     endpoint = "interfaces/overview/interfaces_info"
+    items = "interfaces"
 
     def run(self, data: Dict) -> None:
         """Evaluate the interface response."""
@@ -387,11 +400,8 @@ class InterfacesCheck(CheckOPNsense):
 
         if interfaces_down:
             self.check_message = f"{interfaces_down} interface(s) are down"
-        elif interfaces_up:
-            self.check_message = f"{interfaces_up} interface(s) are up"
         else:
-            self.check_result = CheckState.UNKNOWN
-            self.check_message = "No interfaces found"
+            self.check_message = f"{interfaces_up} interface(s) are up"
 
         self.perfdata.append(f"interfaces_up={interfaces_up}")
         self.perfdata.append(f"interfaces_down={interfaces_down}")
@@ -454,6 +464,7 @@ class WireGuardCheck(CheckOPNsense):
 
     name = "wireguard"
     endpoint = "wireguard/service/show"
+    items = "WireGuard peers"
 
     def run(self, data: Dict) -> None:
         """Evaluate the WireGuard response."""
@@ -476,11 +487,8 @@ class WireGuardCheck(CheckOPNsense):
 
         if offline:
             self.check_message = f"{offline}/{self.num_items} WireGuard peers are offline"
-        elif online:
-            self.check_message = f"{online}/{self.num_items} WireGuard peers are online"
         else:
-            self.check_result = CheckState.UNKNOWN
-            self.check_message = "No WireGuard peers found"
+            self.check_message = f"{online}/{self.num_items} WireGuard peers are online"
 
         self.perfdata.append(f"peers_online={online}")
         self.perfdata.append(f"peers_offline={offline}")
@@ -493,6 +501,7 @@ class DiskCheck(CheckOPNsense):
     endpoint = "diagnostics/system/system_disk"
     defaults = (80.0, 90.0)
     data_error = "No disk data received."
+    items = "disks"
 
     def run(self, data: Dict) -> None:
         """Evaluate the disk usage response."""
@@ -541,11 +550,8 @@ class DiskCheck(CheckOPNsense):
             self.check_message = f"Disk space is critically low on {num_critical} disk(s)"
         elif num_warning:
             self.check_message = f"Disk space is low on {num_warning} disk(s)"
-        elif self.num_items:
-            self.check_message = "Disk space is ok"
         else:
-            self.check_result = CheckState.UNKNOWN
-            self.check_message = "No disks found"
+            self.check_message = "Disk space is ok"
 
 
 class MemoryCheck(CheckOPNsense):
@@ -587,6 +593,7 @@ class SwapCheck(CheckOPNsense):
     endpoint = "diagnostics/system/system_swap"
     defaults = (80.0, 90.0)
     data_error = "No swap data received."
+    items = "swap"
 
     def run(self, data: Dict) -> None:
         """Evaluate the swap usage response."""
@@ -617,11 +624,6 @@ class SwapCheck(CheckOPNsense):
 
         if num_devs > 0:
             total_used_pct = round(float(total_used_swap / total_swap * 100), 1)
-
-        if num_devs == 0:
-            self.check_result = CheckState.UNKNOWN
-            self.check_message = "No swap found"
-            return
 
         self.check_result = self.evaluate(total_used_pct, warn, crit)
         self.check_message = f"Total swap usage is {total_used_pct}%"
@@ -789,7 +791,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "--verbose",
         action="count",
         default=0,
-        help="Show additional details, e.g. the items excluded by --filter",
+        help="Show additional details, e.g. the excluded items",
         required=False,
     )
     check_opts.add_argument(

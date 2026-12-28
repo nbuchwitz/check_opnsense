@@ -126,7 +126,7 @@ class TestFilterReporting:
         result = run_check(mode, responses, "-v", "-f", excluded)
 
         assert "--- FILTERED ---" in result.output
-        assert f"[FILTER] {excluded} is excluded by --filter" in result.output
+        assert f"[FILTER] {excluded} is excluded" in result.output
 
     def test_nothing_reported_without_verbose(self, run_check):
         result = run_check("disk", api.system_disk(api.disk_device("/")), "-f", "/")
@@ -236,8 +236,8 @@ class TestInclude:
     def test_excluded_items_are_reported(self, run_check):
         result = run_check("interfaces", INTERFACES, "-i", "igb0", "-v")
 
-        assert "[FILTER] igb1 is excluded by --filter" in result.output
-        assert "[FILTER] lo0 is excluded by --filter" in result.output
+        assert "[FILTER] igb1 is excluded" in result.output
+        assert "[FILTER] lo0 is excluded" in result.output
 
     def test_filter_still_applies_within_the_include_list(self, run_check):
         result = run_check("interfaces", INTERFACES, "-i", "igb0, igb1", "-f", "igb1")
