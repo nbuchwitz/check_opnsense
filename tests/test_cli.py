@@ -186,6 +186,39 @@ class TestCredentials:
         assert result.state is CheckState.UNKNOWN
         assert missing in result.output
 
+    def test_downloaded_file_is_used(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("OPNSENSE_API_KEY", "env-key")
+        file = tmp_path / "apikey.txt"
+        file.write_text("key=w86/8Oq==\nsecret=XeD+A3=\n")
+        args = [*self.ARGS_WITHOUT_CREDENTIALS, "--credentials-file", str(file)]
+        options = check_opnsense.parse_args(args)
+
+        assert (options.api_key, options.api_secret) == ("w86/8Oq==", "XeD+A3=")
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            (None, "No such file"),
+            (b"key=only-the-key", "must contain"),
+            (b"\xff\xfe", "not a text file"),
+        ],
+    )
+    def test_unusable_file_is_unknown(self, run_cli, tmp_path, content, expected):
+        file = tmp_path / "apikey.txt"
+        if content is not None:
+            file.write_bytes(content)
+        result = run_cli(*self.ARGS_WITHOUT_CREDENTIALS, "--credentials-file", str(file))
+
+        assert result.state is CheckState.UNKNOWN
+        assert expected in result.output
+        assert "only-the-key" not in result.output
+
+    def test_file_and_command_line_are_exclusive(self, run_cli):
+        result = run_cli(*BASE_ARGS, "-m", "cpu", "--credentials-file", "apikey.txt")
+
+        assert result.state is CheckState.UNKNOWN
+        assert "can not be combined" in result.output
+
 
 class TestVersionAndTimeout:
     """Options which do not belong to a single mode."""
