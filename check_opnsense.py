@@ -26,6 +26,7 @@
 """OPNsense monitoring check command for various monitoring systems like Icinga and others."""
 
 import argparse
+import math
 import os
 import re
 import sys
@@ -107,7 +108,7 @@ class CheckOPNsense:
     endpoint = ""
     #: HTTP method used to read the endpoint
     method = "get"
-    #: Default warning and critical threshold
+    #: Default warning and critical threshold. Without it the mode rejects -w and -c.
     defaults: Optional[Tuple[Optional[float], Optional[float]]] = None
     #: What the check looks at. Finding none is UNKNOWN.
     items = ""
@@ -669,6 +670,18 @@ def timeout_type(value: str) -> int:
     return int(value)
 
 
+def threshold_type(value: str) -> float:
+    """Reject nan, which would never alert."""
+    try:
+        threshold = float(value)
+    except ValueError:
+        threshold = math.nan
+    if not math.isfinite(threshold):
+        raise argparse.ArgumentTypeError(f"invalid threshold '{value}'")
+
+    return threshold
+
+
 def split_list(value: str) -> List[str]:
     """Split a comma separated option value into its entries."""
     return [item.strip() for item in value.split(",") if item.strip()]
@@ -744,14 +757,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "-w",
         "--warning",
         dest="threshold_warning",
-        type=float,
+        type=threshold_type,
         help="Warning threshold for check value",
     )
     check_opts.add_argument(
         "-c",
         "--critical",
         dest="threshold_critical",
-        type=float,
+        type=threshold_type,
         help="Critical threshold for check value",
     )
     check_opts.add_argument(
@@ -809,7 +822,26 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
             flag = option.replace("_", "-")
             p.error(f"--{flag} is required unless {variable} is set")
 
+    validate_thresholds(p, options)
     return options
+
+
+def validate_thresholds(p: CheckArgumentParser, options: argparse.Namespace) -> None:
+    """Exit with an error if the thresholds do not fit the mode or each other."""
+    mode = CHECKS[options.mode]
+    if mode.defaults is None:
+        if (options.threshold_warning, options.threshold_critical) != (None, None):
+            p.error(f"--mode {options.mode} does not support --warning and --critical")
+        return
+
+    warning, critical = mode.thresholds(options)
+    if None in (warning, critical):
+        return
+    if warning > critical:
+        p.error(
+            "The critical threshold must not be below the warning threshold"
+            f" (warning: {warning}, critical: {critical})"
+        )
 
 
 def main() -> None:

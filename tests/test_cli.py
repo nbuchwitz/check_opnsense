@@ -65,6 +65,27 @@ class TestArgumentErrors:
         assert result.state is CheckState.UNKNOWN
         assert "invalid choice" in result.output
 
+    @pytest.mark.parametrize("value", ["nan", "inf", "high"])
+    def test_unusable_threshold(self, run_cli, value):
+        """A threshold of nan would never alert."""
+        result = run_cli(*BASE_ARGS, "-m", "cpu", "-w", value)
+
+        assert result.state is CheckState.UNKNOWN
+        assert "invalid threshold" in result.output
+
+    @pytest.mark.parametrize("thresholds", [("-w", "95", "-c", "80"), ("-w", "95"), ("-c", "70")])
+    def test_thresholds_in_wrong_order(self, run_cli, thresholds):
+        result = run_cli(*BASE_ARGS, "-m", "cpu", *thresholds)
+
+        assert result.state is CheckState.UNKNOWN
+        assert "must not be below" in result.output
+
+    def test_thresholds_without_effect(self, run_cli):
+        result = run_cli(*BASE_ARGS, "-m", "interfaces", "-w", "1")
+
+        assert result.state is CheckState.UNKNOWN
+        assert "does not support" in result.output
+
     @pytest.mark.parametrize("option", [("-H", "https://fw"), ("-H", ""), ("-t", "0")])
     def test_unusable_value(self, run_cli, option):
         result = run_cli(*BASE_ARGS, "-m", "cpu", *option)
