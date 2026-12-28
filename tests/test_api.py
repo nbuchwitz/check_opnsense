@@ -18,6 +18,7 @@ class FakeResponse:
     def __init__(self, status_code: int = 200, payload: Optional[Any] = None, valid_json=True):
         self.status_code = status_code
         self.ok = status_code < 400
+        self.is_redirect = 300 <= status_code < 400
         self._payload = payload if payload is not None else {}
         self._valid_json = valid_json
 
@@ -93,11 +94,17 @@ class TestHttpErrors:
             pytest.param(FakeResponse(403), "sufficient permissions", id="403"),
             pytest.param(FakeResponse(500), "HTTP error code was 500", id="500"),
             pytest.param(FakeResponse(valid_json=False), "not valid JSON", id="no-json"),
+            pytest.param(FakeResponse(302), "redirected", id="redirect"),
         ],
     )
     def test_error(self, check, response, expected):
         with pytest.raises(RequestError, match=expected):
             call_request(check, response)
+
+    def test_redirects_are_not_followed(self, check):
+        _, request_mock = call_request(check, FakeResponse())
+
+        assert request_mock.call_args.kwargs["allow_redirects"] is False
 
 
 class TestTransportErrors:

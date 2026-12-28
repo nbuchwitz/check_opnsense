@@ -150,6 +150,8 @@ class CheckOPNsense:
                 auth=(self.options.api_key, self.options.api_secret),
                 verify=not self.options.api_insecure,
                 timeout=self.options.timeout,
+                # The answer of any other host would be trusted
+                allow_redirects=False,
             )
         except requests.exceptions.SSLError as e:
             raise RequestError(
@@ -161,6 +163,9 @@ class CheckOPNsense:
             raise RequestError("Could not connect to OPNsense: Connection failed") from e
         except requests.exceptions.RequestException as e:
             raise RequestError(f"Could not connect to OPNsense: {e}") from e
+
+        if response.is_redirect:
+            raise RequestError("API request was redirected. Please check --hostname and --port")
 
         if response.ok:
             try:
