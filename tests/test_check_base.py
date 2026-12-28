@@ -23,13 +23,11 @@ def toy_check():
 
         def run(self, data: Dict) -> None:
             """Evaluate the toy response."""
-            warn, crit = self.thresholds()
-
             for toy in data["items"]:
                 if self.filtered(toy["name"]):
                     continue
 
-                self.add(self.evaluate(toy["wear"], warn, crit), f"{toy['name']} is worn")
+                self.add(self.evaluate(toy["wear"]), f"{toy['name']} is worn")
 
             self.check_message = f"{self.num_items} toy(s) checked"
 
@@ -116,3 +114,14 @@ def test_unknown_does_not_hide_a_problem(build_check):
         check.raise_result(state)
 
     assert check.check_result is CheckState.WARNING
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [("/var", "/var"), ("/mnt/my disk", "'/mnt/my disk'"), ("it's", "'it''s'"), ("a=b|c", "a_b_c")],
+)
+def test_perfdata_labels_are_quoted(build_check, label, expected):
+    check = build_check("cpu")
+    check.add_perfdata(label, 1)
+
+    assert check.perfdata == [f"{expected}=1"]

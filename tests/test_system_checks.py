@@ -60,7 +60,7 @@ class TestLoad:
         result = run_check("load", api.activity(load1=0.88, load5=0.72, load15=0.61))
 
         assert result.state is CheckState.OK
-        assert "load1=0.88;3.0;4.0;0;" in result.perfdata
+        assert "load1=0.88;3.0;4.0;0" in result.perfdata
 
     def test_critical(self, run_check):
         result = run_check("load", api.activity(load1=5.0), "-w", "3", "-c", "4")
