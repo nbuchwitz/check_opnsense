@@ -1,319 +1,444 @@
 # check_opnsense
-Icinga check command for OPNsense firewall monitoring
 
-## Requirements
+Icinga check command for OPNsense firewalls via API
 
-This check command depends on the following python modules:
- * enum
- * requests
- * argparse
+[![Linter](https://github.com/nbuchwitz/check_opnsense/actions/workflows/lint.yml/badge.svg)](https://github.com/nbuchwitz/check_opnsense/actions/workflows/lint.yml)
+[![Tests](https://github.com/nbuchwitz/check_opnsense/actions/workflows/test.yml/badge.svg)](https://github.com/nbuchwitz/check_opnsense/actions/workflows/test.yml)
+![Python 3.9 to 3.15](https://img.shields.io/badge/Python-3.9_to_3.15-blue?logo=python)
 
-**Installation on Debian / Ubuntu**
-```
-apt install python3 python3-requests
-```
+- [Quick start](#quick-start)
+- [Check modes](#check-modes)
+- [Installation](#installation)
+- [API user](#api-user): [privileges](#privileges), [key file](#key-file), [test the setup](#test-the-setup)
+- [Icinga 2](#icinga-2)
+- [Command line](#command-line): [options](#common-options), [thresholds](#thresholds), [filters](#filters)
+- [Checks in detail](#checks-in-detail): [resources](#resources), [network](#network), [VPN](#vpn), [system](#system)
+- [Troubleshooting](#troubleshooting)
 
-**Installation on Rocky / Alma Linux 9**
-```
-yum install python3 python3-requests
-```
+## Quick start
 
-**Installation on FreeBSD**
-```
-pkg install python3 py39-requests
-```
+1. [Install](#installation) the check command on your monitoring host.
+2. Create an [API user](#api-user) and copy its [key file](#key-file) to the monitoring host.
+3. Test the connection, the API key and the privileges:
+   ```
+   ./check_opnsense.py -H <HOSTNAME> --credentials-file <KEY_FILE> --check-setup
+   ```
+4. Run your first check:
+   ```
+   ./check_opnsense.py -H <HOSTNAME> --credentials-file <KEY_FILE> -m memory
+   [OK] Memory usage is 34.0% | memory=34.0%;80.0;90.0;0;100
+   ```
+5. Add the checks to [Icinga 2](#icinga-2).
 
-## Usage
+## Check modes
 
-Add a check command definition and a service to Icinga2.
+| Mode | Checks |
+|------|--------|
+| [`carp`](#carp) | State of the CARP addresses |
+| [`certificate`](#certificate) | Expiry of the certificates in use |
+| [`cpu`](#cpu-load) | CPU usage |
+| [`disk`](#disk) | Usage of the file systems |
+| [`gateways`](#gateways) | Status, packet loss and latency of the gateways |
+| [`interfaces`](#interfaces) | Link state of the enabled interfaces |
+| [`ipsec`](#ipsec) | IPsec tunnels |
+| [`load`](#cpu-load) | Load averages |
+| [`memory`](#memory-swap) | Memory usage |
+| [`openvpn`](#openvpn) | OpenVPN servers and clients |
+| [`pf-states`](#pf-states) | Usage of the firewall state table |
+| [`services`](#services) | State of the services |
+| [`swap`](#memory-swap) | Swap usage |
+| [`system-status`](#system-status) | Problems reported by OPNsense, like crashes |
+| [`temperature`](#temperature) | Temperature sensors |
+| [`updates`](#updates) | Available updates |
+| [`uptime`](#uptime) | Time since the last boot |
+| [`wireguard`](#wireguard) | WireGuard peers |
 
-Use `./check_opnsense.py -h` to get instructions:
+## Installation
 
-```shell
-usage: check_opnsense.py [-h] [-V] -H HOSTNAME [-p PORT] [--api-key API_KEY] [--api-secret API_SECRET] [-t TIMEOUT] [-k] -m {updates,ipsec,interfaces,services,wireguard,disk,memory,swap,cpu,load}
-                         [-w THRESHOLD_WARNING] [-c THRESHOLD_CRITICAL] [-v] [-f FILTER] [--filter-regex FILTER_REGEX] [-i INCLUDE]
+The check command supports **Python 3.9 through 3.15** and needs the module `requests`.
 
-Check command OPNsense firewall monitoring
+### Packages
 
-options:
-  -h, --help            show this help message and exit
-  -V, --version         show program's version number and exit
+Each [release](https://github.com/nbuchwitz/check_opnsense/releases) since 1.0.0 provides packages for Debian/Ubuntu and RHEL and its open source derivatives.
 
-API Options:
-  -H, --hostname HOSTNAME
-                        OPNsense hostname or ip address
-  -p, --port PORT       OPNsense https-api port
-  --api-key API_KEY     API key (See OPNsense user manager), defaults to $OPNSENSE_API_KEY
-  --api-secret API_SECRET
-                        API secret (See OPNsense user manager), defaults to $OPNSENSE_API_SECRET
-  -t, --timeout TIMEOUT
-                        API request timeout in seconds (default: 30)
-  -k, --insecure        Don't verify HTTPS certificate
-
-Check Options:
-  -m, --mode {updates,ipsec,interfaces,services,wireguard,disk,memory,swap,cpu,load}
-                        Mode to use.
-  -w, --warning THRESHOLD_WARNING
-                        Warning threshold for check value
-  -c, --critical THRESHOLD_CRITICAL
-                        Critical threshold for check value
-  -v, --verbose         Show additional details, e.g. the items excluded by --filter
-  -f, --filter FILTER   Comma separated list of items to exclude from the output and the exit code calculation. Example: 'Disk 1, Disk 2'.
-  --filter-regex FILTER_REGEX
-                        Exclude every item matching this regular expression. Example: 'lo[0-9]+'.
-  -i, --include INCLUDE
-                        Comma separated list of the only items to check. Everything else is excluded. Example: 'igb0, igb1'.
-```
-
-## Create API credentials
-
-Go to the user manager and select the user you want to use for API access. Click the ``+`` icon in the ``API keys`` section to add a new API key, which triggers a download of a tex file containing the key and secret.
-
-This file should look similar to this one:
+Install the latest one on Debian 12, Ubuntu 22.04 and newer:
 
 ```
-key=w86XNZob/8Oq8aC5r0kbNarNtdpoQU781fyoeaOBQsBwkXUt
-secret=XeD26XVrJ5ilAc/EmglCRC+0j2e57tRsjHwFepOseySWLM53pJASeTA3
+url=$(wget -qO- https://api.github.com/repos/nbuchwitz/check_opnsense/releases/latest | grep -o 'https://[^"]*_all\.deb')
+file=${url##*/}
+wget -O "$file" "$url" && apt install "./$file"
 ```
 
-For further information have a look at the [opnsense documentation](https://docs.opnsense.org/development/how-tos/api.html).
-
-Whatever you pass on the command line shows up in the process list of the monitoring host. Put the
-credentials in the environment to keep them out of it:
-
-```shell
-export OPNSENSE_API_KEY=w86XNZob/8Oq8aC5r0kbNarNtdpoQU781fyoeaOBQsBwkXUt
-export OPNSENSE_API_SECRET=XeD26XVrJ5ilAc/EmglCRC+0j2e57tRsjHwFepOseySWLM53pJASeTA3
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> -m updates
-```
-
-For a permanent setup, keep the two variables in a file that only the monitoring user can read:
-
-```shell
-cat > /etc/check_opnsense.env <<'EOF'
-OPNSENSE_API_KEY=w86XNZob/8Oq8aC5r0kbNarNtdpoQU781fyoeaOBQsBwkXUt
-OPNSENSE_API_SECRET=XeD26XVrJ5ilAc/EmglCRC+0j2e57tRsjHwFepOseySWLM53pJASeTA3
-EOF
-chmod 600 /etc/check_opnsense.env
-```
-
-The lines have no `export`, because that is the format systemd reads. Make the file belong to the
-user icinga2 runs as, which is not the same on every distribution.
-
-The check plugin itself does not read the file. Something has to put the variables into the
-environment it runs in. Under systemd a drop-in does that for icinga2 and everything it starts:
-
-```ini
-# /etc/systemd/system/icinga2.service.d/opnsense.conf
-[Service]
-EnvironmentFile=/etc/check_opnsense.env
-```
-
-Run `systemctl daemon-reload` and restart icinga2 afterwards. In a shell, read the same file with
-`set -a; . /etc/check_opnsense.env; set +a`.
-
-## Filtering
-
-Most modes let you skip items you are not interested in. Skipped items count neither for the output
-nor for the exit code.
-
-`-f/--filter` takes a comma separated list of names, for example `-f "/, /var"`. If the names share
-a pattern, `--filter-regex 'lo[0-9]+'` saves you from listing them all.
-
-`-i/--include` works the other way round. It checks the listed items and skips everything else.
-`-f` and `--filter-regex` still apply on top of it.
-
-Add `-v` to see what was left out:
+On RHEL 9, Rocky Linux 9, AlmaLinux 9 and newer:
 
 ```
+dnf install $(curl -s https://api.github.com/repos/nbuchwitz/check_opnsense/releases/latest | grep -o 'https://[^"]*\.noarch\.rpm')
+```
+
+The packages install the check plugin into `/usr/lib/nagios/plugins`, or `/usr/lib64/nagios/plugins` on RHEL and its derivatives. The [Icinga 2](#icinga-2) examples are installed into `/usr/share/doc/check-opnsense/icinga2`.
+
+The packages have GitHub build attestations. To verify one before the installation, download it from the release and use the [GitHub CLI](https://cli.github.com):
+
+```
+gh attestation verify <PACKAGE> --repo nbuchwitz/check_opnsense
+```
+
+### Manual installation
+
+Copy `check_opnsense.py` to the plugin directory and install the Python module:
+
+| System | Command |
+|--------|---------|
+| Debian, Ubuntu | `apt install python3 python3-requests` |
+| Rocky Linux, AlmaLinux | `dnf install python3 python3-requests` |
+| Others | `pip3 install requests` |
+
+## API user
+
+1. Create a user for the monitoring in *System: Access: Users*.
+2. Assign the [privileges](#privileges) of the modes you want to use.
+3. Add an API key. OPNsense downloads the [key file](#key-file), you cannot retrieve the secret later.
+
+### Privileges
+
+| Privilege | Needed for |
+|-----------|------------|
+| `Diagnostics: System Activity` | `cpu`, `load` |
+| `Interfaces: Virtual IPs: Status` | `carp` |
+| `Lobby: Dashboard` | `disk`, `memory`, `pf-states`, `swap`, `temperature`, `uptime` |
+| `Status: Interfaces` | `interfaces` |
+| `Status: IPsec` | `ipsec` |
+| `Status: OpenVPN` | `openvpn` |
+| `Status: Services` | `services` |
+| `System: Firmware` | `updates` |
+| `System: Gateways` | `gateways` |
+| `System: Status` | `system-status` |
+| `System: Trust: Certificates` | `certificate` |
+| `VPN: WireGuard: Status` | `wireguard` |
+
+Some privileges allow more than monitoring, also to anyone who gets the key:
+
+- `System: Firmware` includes installing packages, rebooting and powering off.
+- `Status: Services`, `Status: IPsec`, `Status: OpenVPN` and `VPN: WireGuard: Status` include stopping services or disconnecting tunnels.
+
+Leave out these modes if you do not want this, or use a second user for `updates`.
+
+### Key file
+
+The key file is the preferred way to log in. Only the user of your monitoring system should be able to read it, for example `nagios` on Debian or `icinga` on RHEL:
+
+```
+install -D -m 0600 -o nagios <DOWNLOADED_FILE> /etc/icinga2/opnsense/<HOSTNAME>.txt
+```
+
+The file contains the key and the secret as `key=<KEY>` and `secret=<SECRET>`. Pass it with `--credentials-file`.
+
+You can also set the environment variables `OPNSENSE_API_KEY` and `OPNSENSE_API_SECRET`. Avoid `--api-key` and `--api-secret`, they expose the secret in the process list.
+
+### API certificate
+
+If your monitoring host does not trust the certificate, export its CA from OPNsense and set the file with `--ca-file`. The certificate has to contain the name or IP address you use as hostname.
+
+With `--insecure`, an attacker in the network can read the credentials.
+
+### Test the setup
+
+`--check-setup` tests the connection, the API key and the privileges. For problems it shows hints:
+
+```
+./check_opnsense.py -H <HOSTNAME> --credentials-file <KEY_FILE> --check-setup
+OK       Connected to opnsense.example.com
+OK       Certificate is valid
+OK       API key is accepted
+OK       OPNsense 26.1.8-amd64
+
+Privileges:
+WARNING  System: Firmware is missing
+         needed for updates
+OK       Status: IPsec
+         needed for ipsec
+...
+```
+
+The exit code is 1 if anything failed. Missing privileges are only a warning, unless you select a mode with `-m`.
+
+## Icinga 2
+
+The `icinga2` directory contains the check command (`command.conf`) and sample hosts and services (`service.conf`).
+
+## Command line
+
+### Common options
+
+| Option | Description |
+|--------|-------------|
+| `-H`, `--hostname` | Hostname or IP address of the firewall |
+| `-p`, `--port` | Port of the API (default: 443) |
+| `--credentials-file` | [Key file](#key-file) with the API key and secret (preferred) |
+| `--api-key`, `--api-secret` | API key and secret, visible in the process list |
+| `-t`, `--timeout` | Timeout of an API request in seconds (default: 30) |
+| `--ca-file` | File with the CA of the [certificate](#api-certificate) |
+| `-k`, `--insecure` | Do not verify the certificate |
+| `--check-setup` | [Test the setup](#test-the-setup) |
+| `-m`, `--mode` | [Check mode](#check-modes) |
+| `-w`, `--warning` | Limit for WARNING, see [thresholds](#thresholds) |
+| `-c`, `--critical` | Limit for CRITICAL |
+| `-f`, `--filter` | Names to skip, see [filters](#filters) |
+| `--filter-regex` | Skip all names which match a regular expression |
+| `-i`, `--include` | Names to check, everything else is skipped |
+| `-v`, `--verbose` | Also list the skipped items |
+
+List all options with `./check_opnsense.py --help`.
+
+### Thresholds
+
+A value equal to the limit alerts. These modes accept `-w` and `-c`, all others reject them:
+
+| Mode | Unit | WARNING | CRITICAL |
+|------|------|--------:|---------:|
+| `cpu`, `disk`, `memory`, `pf-states`, `swap` | Percent | 80 | 90 |
+| `load` | Load average | 3 | 4 |
+| `temperature` | °C | 80 | 90 |
+| `wireguard` | Seconds since the last handshake | 300 | 300 |
+| `certificate` | Remaining days, lower limit | 30 | 7 |
+| `uptime` | Seconds, lower limit | | |
+
+If you set only one limit, the other keeps its default. The limit for CRITICAL must not be less strict than the one for WARNING.
+
+### Filters
+
+Skip items with a comma separated list of names, or with a regular expression:
+
+```
+./check_opnsense.py ... -m disk -f "/, /tmp" -v
 [OK] Disk space is ok | /var=4%;80.0;90.0;0;100
 [OK] /var has 190G of 200G (96.0%) free disk space
 --- FILTERED ---
-[FILTER] / is excluded by --filter
+[FILTER] / is excluded
+
+./check_opnsense.py ... -m interfaces --filter-regex "igb[1-9]"
+[OK] 1 interface(s) are up | interfaces_up=1 interfaces_down=0
+[OK] interface igb0 (WAN) is up
 ```
 
-## Examples
+To check only some items, list them with `--include`. The filters still apply to them.
 
-***Check for updates***
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET>  -m updates
-[CRITICAL] There are 43 updates available, total download size is 199.1MiB. This update requires a reboot.|upgrade_packages=42 reinstall_packages=1 remove_packages=0 available_updates=43
+If nothing is left to check, the result is UNKNOWN. Only `system-status` stays OK.
 
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET>  -m updates
-[WARNING] There are 14 updates available, total download size is 64.8MiB.|upgrade_packages=14 reinstall_packages=0 remove_packages=0 available_updates=14
+## Checks in detail
 
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET>  -m updates
-[OK] - System up to date|upgrade_packages=0 reinstall_packages=0 remove_packages=0 available_updates=0
-```
+The examples leave out the connection options `-H` and `--credentials-file`.
 
-***Check for services***
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET>  -m services
-[CRITICAL] 1 service(s) stopped: ddclient (ddclient)
+### Resources
 
---- RUNNING SERVICES ---
-[RUNNING] Configd (configd)
-[RUNNING] Cron (cron)
-[RUNNING] Dnsmasq DNS/DHCP (dnsmasq)
-[RUNNING] Gateway Watcher (dpinger/:watcher:)
-[RUNNING] Gateway WAN (dpinger/WAN)
-[RUNNING] Hostwatch (hostwatch)
-[RUNNING] Users and Groups (login)
-[RUNNING] Ntpd (ntpd)
-[RUNNING] OpenVPN server company-vpn (openvpn/4711)
-[RUNNING] Packet Filter (pf)
-[RUNNING] System routing (routing)
-[RUNNING] IPsec VPN (strongswan)
-[RUNNING] System tunables (sysctl)
-[RUNNING] Syslog-ng (syslog-ng)
-[RUNNING] Unbound (unbound)
-[RUNNING] Web GUI (webgui)
- | services_running=16 services_stopped=1
-```
+#### `cpu`, `load`
 
-***Check interface status***
-
-Options:
-
-* `-f <device>` will not check `<device>` i.e. `-f igb0` will not check the igb0 interface.
-
-One interface being down is enough to make the check critical. The check ignores interfaces that
-are disabled in OPNsense.
-
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m interfaces
-[OK] 2 interface(s) are up | interfaces_up=2 interfaces_down=0
-[OK] interface igb0 is up
-[OK] interface igb1 is up
-```
-
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m interfaces
-[CRITICAL] 1 interface(s) are down | interfaces_up=1 interfaces_down=1
-[OK] interface igb0 is up
-[CRITICAL] interface igb1 is down
-```
-
-***Check ipsec tunnel status***
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET>  -m ipsec
-[WARNING] IPsec tunnels not connected: headquarter
-
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET>  -m ipsec
-[OK] IPsec tunnels connected: remote-office, headquarter
-```
-
-***Check wireguard tunnel status***
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET>  -m wireguard
-[OK] 2/2 Wireguard peers are online
-[OK] Peer host1 is online (8.8.8.4:35376)
-[OK] Peer host2 is online (8.8.8.5:34376)
-```
-
-***Check available disk space***
-
-Options:
-
-* `-w` and `-c` define maximum disk usage i.e. `-w 80` will warn if disk usage exceeds 80%  
-* `-f <mountpoint>` will not check `<mountpoint>` i.e. `-f /` will not check the root filesystem.
-
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m disk
-[OK] Disk space is ok | /=2%;80.0;90.0;0;100
-[OK] / has 201G of 222G (98.0%) free disk space
-```
-
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m disk - w 1 -c 2.5
-[WARNING] Disk space is low on 1 disk(s) | /=2%;1.0;2.5;0;100
-[WARNING] / has only 201G of 222G (98.0%) free disk space
-```
-
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m disk - w 1 -c 2
-[CRITICAL] Disk space is critically low on 1 disk(s) | /=2%;1.0;2.0;0;100
-[CRITICAL] / has only 201G of 222G (98.0%) free disk space
-```
-
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m disk - w 1 -c 2 -f '/'
-[UNKNOWN] No disks found
-```
-
-***Check memory***
-
-Options:
-
-* `-w` and `-c` define maximum memory usage i.e. `-w 80` will warn if memory usage exceeds 80% 
-
-Opnsense systems **without ZFS**, not using ARC:
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m memory
-[OK] Memory usage is 34% | memory=34%;80.0;90.0;0;100;
+`load` compares each of the three averages with the limits.
 
 ```
+./check_opnsense.py ... -m cpu
+[OK] CPU usage is 0.4% | cpu_usage=0.4%;80.0;90.0;0;100
 
-Opnsense systems **with ZFS**, using ARC:
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m memory -w 35 -c 50
-[WARNING] Memory usage is 39% | memory=39%;35.0;50.0;0;100; arc_size=199MB;
+./check_opnsense.py ... -m load
+[OK] Load is ok. | load1=2.06;3.0;4.0;0 load5=0.74;3.0;4.0;0 load15=0.29;3.0;4.0;0
+[OK] load1 is 2.06
+[OK] load5 is 0.74
+[OK] load15 is 0.29
+```
+
+#### `memory`, `swap`
+
+The ARC (ZFS cache) does not count as used memory, since the system can reclaim it. The limits for `swap` apply to the total usage of all devices.
+
+```
+./check_opnsense.py ... -m memory -w 35 -c 50
+[WARNING] Memory usage is 39.0% | memory=39.0%;35.0;50.0;0;100 arc_size=199MB
 Additional memory used for ARC: 199MB
+
+./check_opnsense.py ... -m swap
+[OK] Total swap usage is 10.0% | /dev/gpt/swapfs=10.0%;80.0;90.0;0;100
+Swap usage on /dev/gpt/swapfs is 10.0%
 ```
 
-***Check swap***
+#### `disk`
 
-Options:
+Checks all file systems. Skip one with `--filter <MOUNTPOINT>`.
 
-* `-w` and `-c` define maximum memory usage i.e. `-w 80` will warn if memory usage exceeds 80% 
-
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m swap
-[OK] Total swap usage is 2% | /dev/md0=9%;80.0;90.0;0;100 /dev/gpt/swapfs=1%;80.0;90.0;0;100
-Swap usage on /dev/md0 is 9%
-Swap usage on /dev/gpt/swapfs is 1%
+```
+./check_opnsense.py ... -m disk
+[WARNING] Disk space is low on 1 disk(s) | /=85%;80.0;90.0;0;100 /var=4%;80.0;90.0;0;100
+[WARNING] / has only 30G of 200G (15.0%) free disk space
+[OK] /var has 190G of 200G (96.0%) free disk space
 ```
 
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m swap -f /dev/gpt/swapfs -c 8
-[CRITICAL] Total swap usage is 9% | /dev/md0=9%;80.0;8.0;0;100
-Swap usage on /dev/md0 is 9%
+#### `pf-states`
+
+```
+./check_opnsense.py ... -m pf-states
+[OK] State table usage is 1.5% (12034 of 803000) | usage=1.5%;80.0;90.0;0;100 states=12034;;;0;803000
 ```
 
-***Check CPU***
+#### `temperature`
 
-Options:
-
-* `-w` and `-c` define maximum cpu usage i.e. `-w 80` will warn if cpu usage exceeds 80%
-
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m cpu
-[OK] CPU usage is 1.9% | cpu_usage=1.9%;80.0;90.0;0;100
+```
+./check_opnsense.py ... -m temperature
+[OK] Highest temperature is 52.0 °C | hw.acpi.thermal.tz0=27.9;80.0;90.0 dev.cpu.0.temperature=52.0;80.0;90.0
+[OK] hw.acpi.thermal.tz0 is 27.9 °C
+[OK] dev.cpu.0.temperature is 52.0 °C
 ```
 
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m cpu -w 30 -c 40
-[CRITICAL] CPU usage is 42.7% | cpu_usage=42.7%;1.0;1.2;0;100
+#### `uptime`
+
+There are no default limits. Set a lower limit in seconds to alert after a reboot:
+
+```
+./check_opnsense.py ... -m uptime -w 3600
+[WARNING] Uptime is 00:05:10 | uptime=310s;3600.0:;;0
 ```
 
-***Check load***
+### Network
 
-Options: 
+#### `carp`
 
-* `-w` and `-c` define maximum load i.e. `-w 2` will warn if any load time range exceeds 2. 
+By default, both MASTER and BACKUP are fine. Any other state is CRITICAL. Maintenance mode and a firewall which demoted itself are a WARNING.
 
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m load
-[OK] Load is ok. | load1=0.88;3.0;4.0;0; load5=0.72;3.0;4.0;0; load15=0.61;3.0;4.0;0;
-[OK] load1 is 0.88
-[OK] load5 is 0.72
-[OK] load15 is 0.61
+```
+./check_opnsense.py ... -m carp
+[OK] 2 CARP address(es) are ok
+[OK] 192.0.2.10 on WAN (VHID 1) is MASTER
+[OK] 10.0.0.1 on LAN (VHID 2) is MASTER
 ```
 
-```shell
-./check_opnsense.py -H <OPNSENSE_HOSTNAME> --api-key <API_KEY> --api-secret <API_SECRET> -m load -w 0.5 -c 0.8
-[CRITICAL] Load is critical. | load1=1.34;0.5;0.8;0; load5=0.82;0.5;0.8;0; load15=0.65;0.5;0.8;0;
-[CRITICAL] load1 is 1.34
-[CRITICAL] load5 is 0.82
-[WARNING] load15 is 0.65
+To get a WARNING after a failover, set `--expected-carp-state master` on the primary and `backup` on the secondary firewall.
+
+#### `gateways`
+
+Loss and latency above the limits configured in OPNsense are a WARNING. A gateway which is down is CRITICAL.
+
 ```
+./check_opnsense.py ... -m gateways
+[WARNING] Gateways with problems: LTE_GW | WAN_GW_loss=0.0%;;;0 WAN_GW_delay=12.3ms;;;0 LTE_GW_loss=14.0%;;;0 LTE_GW_delay=48.1ms;;;0
+[OK] WAN_GW is Online, loss 0.0 %, delay 12.3 ms
+[WARNING] LTE_GW is Packetloss, loss 14.0 %, delay 48.1 ms
+```
+
+Gateways without monitoring always count as online.
+
+#### `interfaces`
+
+Checks all interfaces which are enabled in OPNsense. Filter them by device, description or identifier (like `opt1`).
+
+```
+./check_opnsense.py ... -m interfaces
+[CRITICAL] 1 interface(s) are down | interfaces_up=1 interfaces_down=1
+[OK] interface igb0 (WAN) is up
+[CRITICAL] interface igb1 (LAN) is down
+```
+
+### VPN
+
+#### `ipsec`
+
+A tunnel which is not connected or has no phase 2 is a WARNING.
+
+```
+./check_opnsense.py ... -m ipsec
+[WARNING] IPsec tunnels not connected: headquarter | tunnels_connected=1 tunnels_disconnected=1
+[OK] remote-office is connected
+[WARNING] headquarter is connected, but has no phase 2
+```
+
+Skip connections for mobile clients and tunnels which only start on demand with `--filter`. Without any tunnel the result is UNKNOWN, because OPNsense also lists none if the IPsec service is stopped.
+
+#### `openvpn`
+
+`client_sessions` is the number of clients connected to the servers.
+
+```
+./check_opnsense.py ... -m openvpn
+[CRITICAL] OpenVPN instances down: branch | instances_up=1 instances_down=1 client_sessions=2
+[OK] server road-warrior is up
+[CRITICAL] client branch is down (reconnecting)
+```
+
+#### `wireguard`
+
+The limits are the seconds since the last handshake.
+
+```
+./check_opnsense.py ... -m wireguard
+[CRITICAL] 1/2 WireGuard peers are offline | peers_online=1 peers_offline=1
+[OK] Peer host1 is online (192.0.2.4:35376, last handshake 60s ago)
+[CRITICAL] Peer host2 is offline (192.0.2.5:34376, last handshake 812s ago)
+```
+
+Idle peers do not repeat the handshake. Set a keepalive or raise the limits for them.
+
+### System
+
+#### `certificate`
+
+Checks all certificates which are used in the configuration.
+
+```
+./check_opnsense.py ... -m certificate
+[WARNING] 1 certificate(s) are expired or expire soon | 'Web GUI'=12;30.0:;7.0: vpn=300;30.0:;7.0:
+[WARNING] Web GUI expires in 12 day(s)
+[OK] vpn expires in 300 day(s)
+```
+
+#### `services`
+
+A stopped service is CRITICAL. Filter services by name (`dpinger`) or ID (`dpinger/WAN`).
+
+```
+./check_opnsense.py ... -m services
+[CRITICAL] 1 service(s) stopped: ddclient (ddclient) | services_running=2 services_stopped=1
+[OK] Cron (cron) is running
+[OK] Gateway WAN (dpinger/WAN) is running
+[CRITICAL] ddclient (ddclient) is stopped
+```
+
+OPNsense shows some services, such as WireGuard, as running without checking them.
+
+#### `system-status`
+
+Checks the status messages of the web interface. Notices do not alert.
+
+```
+./check_opnsense.py ... -m system-status
+[CRITICAL] OPNsense reports 1 problem(s)
+[CRITICAL] Crash Reporter: An issue was detected and can be reviewed using the firmware crash reporter.
+```
+
+OPNsense leaves out messages about pages the API user may not open.
+
+#### `updates`
+
+Available updates are a WARNING, or CRITICAL if they require a reboot.
+
+```
+./check_opnsense.py ... -m updates
+[WARNING] There are 14 updates available, total download size is 64.8MiB. | upgrade_packages=14 reinstall_packages=0 remove_packages=0 available_updates=14
+```
+
+- The check uses the last result stored by OPNsense. If it is older than a day, OPNsense contacts its mirror first. Increase the timeout with `-t` if this takes too long.
+- A failed update check is UNKNOWN, for example with an expired subscription.
+
+## Troubleshooting
+
+Start with [`--check-setup`](#test-the-setup).
+
+| Message | Solution |
+|---------|----------|
+| `Could not connect to OPNsense: Failed to resolve hostname` | Verify that your DNS server can resolve the hostname. |
+| `Could not connect to OPNsense: Certificate validation failed` | Check the reason in parentheses and the CA set with `--ca-file`, see [API certificate](#api-certificate). |
+| `Could not connect to OPNsense: Proxy connection failed` | Check `HTTP_PROXY` and `HTTPS_PROXY`. |
+| `API request was redirected` | Set the hostname and port to the target of the redirect. |
+| `Could not fetch data from API: invalid API key or secret` | Check the [key file](#key-file) and that the API user is not disabled. |
+| `Could not fetch data from API: Access denied` | Assign the [privilege](#privileges) from the message to the API user. |
+| `No ... found` | There is nothing to check. Look for typos in the [filters](#filters). |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Thanks to [everyone who contributes](https://github.com/nbuchwitz/check_opnsense/graphs/contributors) to `check_opnsense`.
