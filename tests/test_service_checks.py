@@ -143,11 +143,27 @@ class TestIPsec:
         assert result.state is CheckState.OK
         assert "site-b" not in result.message
 
-    def test_no_tunnels(self, run_check):
+    def test_no_tunnels_is_unknown(self, run_check):
+        """The list is also empty if the IPsec service is not running."""
         result = run_check("ipsec", api.ipsec())
 
-        assert result.state is CheckState.OK
-        assert "No IPsec tunnels configured" in result.message
+        assert result.state is CheckState.UNKNOWN
+        assert "No IPsec tunnels found" in result.message
+
+    def test_tunnels_without_description(self, run_check):
+        result = run_check(
+            "ipsec",
+            api.ipsec(api.tunnel(None, False, name="con1"), api.tunnel(None, False, name="con2")),
+        )
+
+        assert result.state is CheckState.WARNING
+        assert "IPsec tunnels not connected: con1, con2" in result.message
+
+    def test_missing_phase_2_is_warning(self, run_check):
+        result = run_check("ipsec", api.ipsec(api.tunnel("site-a", phase2=False)))
+
+        assert result.state is CheckState.WARNING
+        assert "site-a is connected, but has no phase 2" in result.output
 
 
 class TestWireGuard:

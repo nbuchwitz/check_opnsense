@@ -1,7 +1,7 @@
 """Sample API payloads modelled after the source of the OPNsense API controllers."""
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 ACTIVITY_HEADERS = [
     "last pid: 24927;  load averages:  2.06,  0.74,  0.29  up 0+00:00:52    08:44:18",
@@ -89,9 +89,16 @@ def ipsec(*rows: Dict[str, Any]) -> Dict[str, Any]:
     return {"rows": list(rows)}
 
 
-def tunnel(desc: str, connected: bool = True) -> Dict[str, Any]:
+def tunnel(
+    desc: Optional[str], connected: bool = True, phase2: bool = True, name: str = "con1"
+) -> Dict[str, Any]:
     """Build a single IPsec phase 1 entry."""
-    return {"phase1desc": desc, "connected": connected}
+    return {
+        "name": name,
+        "phase1desc": desc,
+        "connected": connected,
+        "install-time": "120" if connected and phase2 else None,
+    }
 
 
 def wireguard(*rows: Dict[str, Any]) -> Dict[str, Any]:

@@ -381,33 +381,36 @@ class IPsecCheck(CheckOPNsense):
 
     name = "ipsec"
     endpoint = "ipsec/sessions/search_phase1"
+    # Also empty if the IPsec service is not running
+    items = "IPsec tunnels"
 
     def run(self, data: Dict) -> None:
         """Evaluate the IPsec session response."""
-        data = self.fetch("ipsec/sessions/search_phase1")
-        tunnels_connected = []
-        tunnels_disconnected = []
+        connected = []
+        problems = []
 
         for row in data["rows"]:
-            desc = row["phase1desc"]
-            if self.filtered(desc):
+            tunnel = row.get("phase1desc") or row["name"]
+            if self.filtered(tunnel, row.get("name")):
                 continue
 
-            if row["connected"]:
-                tunnels_connected.append(desc)
+            if not row["connected"]:
+                self.add(CheckState.WARNING, f"{tunnel} is not connected")
+                problems.append(tunnel)
+            elif row.get("install-time", "") is None:
+                self.add(CheckState.WARNING, f"{tunnel} is connected, but has no phase 2")
+                problems.append(tunnel)
             else:
-                tunnels_disconnected.append(desc)
+                self.add(CheckState.OK, f"{tunnel} is connected")
+                connected.append(tunnel)
 
-        if tunnels_disconnected:
-            self.check_result = CheckState.WARNING
-            self.check_message = "IPsec tunnels not connected: " + ", ".join(tunnels_disconnected)
-        elif tunnels_connected:
-            self.check_message = "IPsec tunnels connected: " + ", ".join(tunnels_connected)
+        if problems:
+            self.check_message = "IPsec tunnels not connected: " + ", ".join(problems)
         else:
-            self.check_message = "No IPsec tunnels configured"
+            self.check_message = "IPsec tunnels connected: " + ", ".join(connected)
 
-        self.add_perfdata("tunnels_connected", len(tunnels_connected))
-        self.add_perfdata("tunnels_disconnected", len(tunnels_disconnected))
+        self.add_perfdata("tunnels_connected", len(connected))
+        self.add_perfdata("tunnels_disconnected", len(problems))
 
 
 class InterfacesCheck(CheckOPNsense):
