@@ -99,3 +99,12 @@ def test_unreadable_data_reports_the_declared_message(toy_check, capsys):
 
     assert state is CheckState.UNKNOWN
     assert "No toy data received." in output
+
+
+def test_unknown_does_not_hide_a_problem(build_check):
+    check = build_check("cpu")
+    check.check_result = CheckState.OK
+    for state in (CheckState.WARNING, CheckState.UNKNOWN):
+        check.raise_result(state)
+
+    assert check.check_result is CheckState.WARNING

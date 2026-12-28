@@ -61,6 +61,11 @@ class CheckState(Enum):
     CRITICAL = 2
     UNKNOWN = 3
 
+    @property
+    def severity(self) -> int:
+        """Rank of the state. UNKNOWN does not hide a problem."""
+        return ("OK", "UNKNOWN", "WARNING", "CRITICAL").index(self.name)
+
 
 class RequestError(Exception):
     """The API could not be read."""
@@ -214,8 +219,11 @@ class CheckOPNsense:
         self.counts[state] += 1
         self.check_details.append(f"[{state.name}] {detail}")
 
-        if state.value > self.check_result.value:
-            self.check_result = state
+        self.raise_result(state)
+
+    def raise_result(self, state: CheckState) -> None:
+        """Set the overall result, unless it already is a more severe one."""
+        self.check_result = max(self.check_result, state, key=lambda state: state.severity)
 
     def excluded(self, names: Sequence[str]) -> bool:
         """Tell whether any of an item's names excludes it from the check."""
