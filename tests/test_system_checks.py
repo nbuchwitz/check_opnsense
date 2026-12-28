@@ -4,6 +4,7 @@ import api_responses as api
 import pytest
 
 from check_opnsense import CheckState
+from conftest import BASE_ARGS
 
 # Payloads which the API may realistically return but which no check can work with.
 UNUSABLE_PAYLOADS = [
@@ -233,3 +234,39 @@ class TestActivityParsing:
 
         assert result.state is CheckState.OK
         assert "load1=0.88" in result.perfdata
+
+
+class TestCertificate:
+    """Certificate expiry check."""
+
+    @pytest.mark.parametrize(
+        ("days", "state"),
+        [
+            (90, CheckState.OK),
+            (30, CheckState.WARNING),
+            (7, CheckState.CRITICAL),
+            (-3, CheckState.CRITICAL),
+        ],
+    )
+    def test_days_left(self, run_check, days, state):
+        result = run_check("certificate", {"rows": [api.certificate("web gui", days)]})
+
+        assert result.state is state
+        assert f"'web gui'={days};30.0:;7.0:" in result.perfdata
+
+    def test_unused_certificates_and_requests_are_ignored(self, run_check):
+        rows = [
+            api.certificate("web"),
+            api.certificate("old", days=-90, in_use="0"),
+            api.certificate("request", days=None),
+        ]
+        result = run_check("certificate", {"rows": rows})
+
+        assert result.state is CheckState.OK
+        assert "1 certificate(s) are valid" in result.message
+
+    def test_thresholds_are_lower_limits(self, run_cli):
+        result = run_cli(*BASE_ARGS, "-m", "certificate", "-w", "5")
+
+        assert result.state is CheckState.UNKNOWN
+        assert "must not be above" in result.output

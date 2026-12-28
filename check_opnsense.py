@@ -31,6 +31,7 @@ import os
 import re
 import ssl
 import sys
+import time
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Dict, List, NoReturn, Optional, Sequence, Tuple, Type, Union
@@ -126,6 +127,8 @@ class CheckOPNsense:
     method = "get"
     #: Default warning and critical threshold. Without it the mode rejects -w and -c.
     defaults: Optional[Tuple[Optional[float], Optional[float]]] = None
+    #: Alert on low instead of high values
+    lower = False
     #: What the check looks at. Finding none is UNKNOWN.
     items = ""
     #: Reported when the response cannot be read
@@ -295,7 +298,7 @@ class CheckOPNsense:
         """Compare a measured value with the thresholds."""
         warning, critical = self.thresholds(self.options)
         for limit, state in ((critical, CheckState.CRITICAL), (warning, CheckState.WARNING)):
-            if limit is not None and value >= limit:
+            if limit is not None and (value <= limit if self.lower else value >= limit):
                 return state
 
         return CheckState.OK
@@ -311,9 +314,10 @@ class CheckOPNsense:
     ) -> None:
         """Add a value to the performance data."""
         limits = self.thresholds(self.options) if thresholds else (None, None)
+        suffix = ":" if self.lower else ""
         fields = [
             f"{value}{unit}",
-            *("" if limit is None else str(limit) for limit in limits),
+            *("" if limit is None else f"{limit}{suffix}" for limit in limits),
             *("" if limit is None else str(limit) for limit in (minimum, maximum)),
         ]
 
@@ -815,6 +819,42 @@ class CarpCheck(CheckOPNsense):
             self.check_message += ", the firewall demoted itself because of a problem"
 
 
+class CertificateCheck(CheckOPNsense):
+    """Check when the certificates used by OPNsense expire."""
+
+    name = "certificate"
+    endpoint = "trust/cert/search"
+    privilege = "System: Trust: Certificates"
+    # Days left
+    defaults = (30.0, 7.0)
+    lower = True
+    items = "certificates in use"
+
+    def run(self, data: Dict) -> None:
+        """Evaluate the certificate response."""
+        now = time.time()
+
+        for cert in data["rows"]:
+            # Skip signing requests and leftovers from renewals
+            if not cert["valid_to"] or cert["in_use"] != "1":
+                continue
+
+            name = cert.get("descr") or cert["commonname"]
+            if self.filtered(name, cert.get("commonname")):
+                continue
+
+            days = math.floor((int(cert["valid_to"]) - now) / 86400)
+            details = f"expires in {days} day(s)" if days >= 0 else "is expired"
+            self.add(self.evaluate(days), f"{name} {details}")
+            self.add_perfdata(name, days, thresholds=True)
+
+        problems = self.num_items - self.counts[CheckState.OK]
+        if problems:
+            self.check_message = f"{problems} certificate(s) are expired or expire soon"
+        else:
+            self.check_message = f"{self.num_items} certificate(s) are valid"
+
+
 def check_setup(options: argparse.Namespace) -> NoReturn:
     """Test the connection and which modes the API user may use."""
     modes = [CHECKS[options.mode]] if options.mode else list(CHECKS.values())
@@ -1158,9 +1198,10 @@ def validate_thresholds(p: CheckArgumentParser, options: argparse.Namespace) -> 
     warning, critical = mode.thresholds(options)
     if None in (warning, critical):
         return
-    if warning > critical:
+    if warning < critical if mode.lower else warning > critical:
+        order = "above" if mode.lower else "below"
         p.error(
-            "The critical threshold must not be below the warning threshold"
+            f"The critical threshold must not be {order} the warning threshold"
             f" (warning: {warning}, critical: {critical})"
         )
 
