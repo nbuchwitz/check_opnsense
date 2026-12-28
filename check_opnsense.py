@@ -453,49 +453,32 @@ class ServicesCheck(CheckOPNsense):
     endpoint = "core/service/search"
     method = "post"
     data_error = "Could not retrieve services list from API."
+    items = "services"
 
     def run(self, data: Dict) -> None:
         """Evaluate the service response."""
-        running_services = []
-        stopped_services = []
+        stopped = []
 
         for row in data["rows"]:
-            service_id = str(row.get("id", ""))
-            name = str(row.get("name", ""))
-            desc = str(row.get("description", name))
-            is_running = row.get("running", 0) == 1
-
-            if self.filtered(f"{desc} ({service_id})", service_id, name):
+            service_id, name = str(row["id"]), row.get("name")
+            service = f"{row.get('description') or name} ({service_id})"
+            if self.filtered(service, service_id, name):
                 continue
 
-            if is_running:
-                running_services.append(f"{desc} ({service_id})")
+            if row["running"]:
+                self.add(CheckState.OK, f"{service} is running")
             else:
-                stopped_services.append(f"{desc} ({service_id})")
+                self.add(CheckState.CRITICAL, f"{service} is stopped")
+                stopped.append(service)
 
-        # Performance Data
-        self.add_perfdata("services_running", len(running_services))
-        self.add_perfdata("services_stopped", len(stopped_services))
-
-        if stopped_services:
-            self.check_result = CheckState.CRITICAL
-            self.check_message = (
-                f"{len(stopped_services)} service(s) stopped: {', '.join(stopped_services)}"
-            )
-        elif running_services:
-            self.check_result = CheckState.OK
-            self.check_message = f"All {len(running_services)} configured service(s) are running."
+        running = self.counts[CheckState.OK]
+        if stopped:
+            self.check_message = f"{len(stopped)} service(s) stopped: {', '.join(stopped)}"
         else:
-            self.check_result = CheckState.OK
-            self.check_message = "No active services found."
+            self.check_message = f"All {running} configured service(s) are running."
 
-        if self.options.verbose < 1:
-            return
-
-        if running_services:
-            self.check_message += "\n\n--- RUNNING SERVICES ---\n"
-            for service in running_services:
-                self.check_message += f"[RUNNING] {service}\n"
+        self.add_perfdata("services_running", running)
+        self.add_perfdata("services_stopped", len(stopped))
 
 
 class WireGuardCheck(CheckOPNsense):

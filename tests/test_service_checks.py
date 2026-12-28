@@ -119,10 +119,17 @@ class TestServices:
 
         assert result.state is CheckState.OK
 
-    def test_missing_rows_is_unknown(self, run_check):
-        result = run_check("services", {})
+    @pytest.mark.parametrize("response", [{}, api.services()])
+    def test_no_services_is_unknown(self, run_check, response):
+        result = run_check("services", response)
 
         assert result.state is CheckState.UNKNOWN
+
+    def test_typo_in_include_is_unknown(self, run_check):
+        result = run_check("services", api.services(api.service("unbound", False)), "-i", "unbuond")
+
+        assert result.state is CheckState.UNKNOWN
+        assert "No services found (1 excluded)" in result.message
 
 
 class TestIPsec:
@@ -294,24 +301,3 @@ class TestUpdates:
         result = run_check("updates", {"status": "ok"})
 
         assert result.state is CheckState.UNKNOWN
-
-
-class TestServicesVerbose:
-    """Verbose output of the service check."""
-
-    def test_running_services_are_listed(self, run_check):
-        result = run_check("services", api.services(api.service("unbound")), "-v")
-
-        assert "--- RUNNING SERVICES ---" in result.output
-        assert "[RUNNING] unbound (unbound)" in result.output
-
-    def test_filtered_services_are_listed(self, run_check):
-        result = run_check("services", api.services(api.service("unbound")), "-v", "-f", "unbound")
-
-        assert "--- FILTERED ---" in result.output
-        assert "[FILTER] unbound (unbound) is excluded" in result.output
-
-    def test_quiet_by_default(self, run_check):
-        result = run_check("services", api.services(api.service("unbound")))
-
-        assert "--- RUNNING SERVICES ---" not in result.output
