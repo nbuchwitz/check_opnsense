@@ -107,6 +107,13 @@ class TestHttpErrors:
         assert request_mock.call_args.kwargs["allow_redirects"] is False
 
 
+CERTIFICATE_ERROR = (
+    "HTTPSConnectionPool(host='fw', port=443): Max retries exceeded (Caused by SSLError("
+    "SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+    "self-signed certificate (_ssl.c:1000)')))"
+)
+
+
 class TestTransportErrors:
     """Connection level failures."""
 
@@ -116,6 +123,22 @@ class TestTransportErrors:
             pytest.param(requests.exceptions.ConnectTimeout(), "timeout", id="connect-timeout"),
             pytest.param(requests.exceptions.ReadTimeout(), "timeout", id="read-timeout"),
             pytest.param(requests.exceptions.SSLError(), "Certificate validation failed", id="ssl"),
+            pytest.param(
+                requests.exceptions.SSLError(CERTIFICATE_ERROR),
+                r"failed \(self-signed certificate\)",
+                id="ssl-reason",
+            ),
+            pytest.param(requests.exceptions.ProxyError(), "Proxy", id="proxy"),
+            pytest.param(
+                requests.exceptions.ConnectionError("Failed to resolve 'fw'"),
+                "resolve hostname",
+                id="dns",
+            ),
+            pytest.param(
+                requests.exceptions.ConnectionError("[Errno 111] Connection refused"),
+                "Connection refused",
+                id="refused",
+            ),
             pytest.param(requests.exceptions.ConnectionError(), "Connection failed", id="other"),
         ],
     )
