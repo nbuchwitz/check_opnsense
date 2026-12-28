@@ -26,7 +26,8 @@ If applicable, add screenshots to help explain your problem.
 **Environment (please complete the following information):**
  - OS: [e.g. Debian Bullseye, CentOS 7, ...]
  - Python Version [e.g. 3.6, 3.9, ...]
- - PVE Version [e.g. 6.5, 7.1-8, ...]
+ - OPNsense Version [e.g. 26.1.8_5, ...]
+ - check_opnsense Version [see `check_opnsense.py --version`]
 - Monitoring Tool [e.g. Icinga2, Nagios, ...]
 
 **Additional context**
