@@ -65,6 +65,13 @@ class TestArgumentErrors:
         assert result.state is CheckState.UNKNOWN
         assert "invalid choice" in result.output
 
+    @pytest.mark.parametrize("option", [("-H", "https://fw"), ("-H", ""), ("-t", "0")])
+    def test_unusable_value(self, run_cli, option):
+        result = run_cli(*BASE_ARGS, "-m", "cpu", *option)
+
+        assert result.state is CheckState.UNKNOWN
+        assert "Invalid command line" in result.output
+
     def test_help_exits_ok(self, run_cli):
         result = run_cli("--help")
 
