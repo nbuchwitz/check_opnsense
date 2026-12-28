@@ -135,7 +135,11 @@ class CheckOPNsense:
 
     def get_url(self, command: str) -> str:
         """Get API url for specific command."""
-        return self.API_URL.format(host=self.options.hostname, port=self.options.port, uri=command)
+        host = self.options.hostname
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+
+        return self.API_URL.format(host=host, port=self.options.port, uri=command)
 
     def fetch(self, uri: str, method: str = "get") -> Union[Dict, List]:
         """Fetch the json data of an API endpoint."""

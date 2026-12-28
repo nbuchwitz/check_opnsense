@@ -58,6 +58,12 @@ class TestUrl:
 
         assert check.get_url("x").startswith("https://opnsense.example.com:8443/api/")
 
+    @pytest.mark.parametrize("hostname", ["2001:db8::1", "[2001:db8::1]"])
+    def test_ipv6_address(self, build_check, hostname):
+        check = build_check("updates", "-H", hostname)
+
+        assert check.get_url("x").startswith("https://[2001:db8::1]:443/api/")
+
 
 class TestSuccess:
     """Successful API responses."""
