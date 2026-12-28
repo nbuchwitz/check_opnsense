@@ -5,7 +5,7 @@
 # check_opnsense.py - A check plugin for monitoring OPNsense firewalls.
 # Copyright (C) 2018 - 2026  Nicolai Buchwitz <nb@tipi-net.de>
 #
-# Version: 0.6.0
+# Version: 1.0.0
 #
 # ------------------------------------------------------------------------------
 # This program is free software; you can redistribute it and/or
@@ -45,7 +45,7 @@ except ImportError as e:
     print(f"[UNKNOWN] Missing python module: {e}")
     sys.exit(3)
 
-VERSION = "0.6.0"
+VERSION = "1.0.0"
 
 # Default timeout for API requests in seconds
 CHECK_API_TIMEOUT = 30
