@@ -83,3 +83,39 @@ class TestOpenVPN:
 
         assert "instances_up=1 instances_down=0 client_sessions=0" in result.perfdata
         assert result.output.count("[FILTER]") == 1
+
+
+class TestCarp:
+    """CARP check."""
+
+    @pytest.mark.parametrize("status", ["MASTER", "BACKUP"])
+    def test_ok(self, run_check, status):
+        assert run_check("carp", api.carp(api.vip(status))).state is CheckState.OK
+
+    @pytest.mark.parametrize("status", ["INIT", "DISABLED"])
+    def test_inactive_address_is_critical(self, run_check, status):
+        assert run_check("carp", api.carp(api.vip(status))).state is CheckState.CRITICAL
+
+    @pytest.mark.parametrize(
+        ("expected", "state"), [("master", CheckState.WARNING), ("backup", CheckState.OK)]
+    )
+    def test_expected_state(self, run_check, expected, state):
+        response = api.carp(api.vip("BACKUP"))
+
+        assert run_check("carp", response, "--expected-carp-state", expected).state is state
+
+    @pytest.mark.parametrize(
+        ("status", "expected"),
+        [
+            ({"maintenance": True, "demotion": "240"}, "maintenance mode"),
+            ({"demotion": "240"}, "demoted itself"),
+        ],
+    )
+    def test_demoted_firewall_is_warning(self, run_check, status, expected):
+        result = run_check("carp", api.carp(api.vip(), **status))
+
+        assert result.state is CheckState.WARNING
+        assert expected in result.message
+
+    def test_no_addresses_is_unknown(self, run_check):
+        assert run_check("carp", api.carp()).state is CheckState.UNKNOWN

@@ -776,6 +776,45 @@ class OpenVPNCheck(CheckOPNsense):
         self.add_perfdata("client_sessions", sessions)
 
 
+class CarpCheck(CheckOPNsense):
+    """Check the state of the CARP addresses."""
+
+    name = "carp"
+    endpoint = "diagnostics/interface/get_vip_status"
+    privilege = "Interfaces: Virtual IPs: Status"
+    items = "CARP addresses"
+
+    def run(self, data: Dict) -> None:
+        """Evaluate the CARP status response."""
+        expected = self.options.expected_carp_state
+
+        for vip in data["rows"]:
+            name = f"{vip['subnet']} on {vip['interface']} (VHID {vip['vhid']})"
+            if self.filtered(name, vip["subnet"], vip["interface"]):
+                continue
+
+            status = vip["status"]
+            if status not in ("MASTER", "BACKUP"):
+                self.add(CheckState.CRITICAL, f"{name} is {status}")
+            elif expected and status != expected.upper():
+                self.add(CheckState.WARNING, f"{name} is {status}, expected {expected.upper()}")
+            else:
+                self.add(CheckState.OK, f"{name} is {status}")
+
+        problems = self.num_items - self.counts[CheckState.OK]
+        if problems:
+            self.check_message = f"{problems} of {self.num_items} CARP addresses have problems"
+        else:
+            self.check_message = f"{self.num_items} CARP address(es) are ok"
+
+        if data["carp"]["maintenancemode"]:
+            self.raise_result(CheckState.WARNING)
+            self.check_message += ", maintenance mode is active"
+        elif int(data["carp"]["demotion"]) > 0:
+            self.raise_result(CheckState.WARNING)
+            self.check_message += ", the firewall demoted itself because of a problem"
+
+
 def check_setup(options: argparse.Namespace) -> NoReturn:
     """Test the connection and which modes the API user may use."""
     modes = [CHECKS[options.mode]] if options.mode else list(CHECKS.values())
@@ -1040,6 +1079,12 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
             "Comma separated list of the only items to check. Everything else is excluded. "
             "Example: 'igb0, igb1'."
         ),
+    )
+
+    check_opts.add_argument(
+        "--expected-carp-state",
+        choices=("master", "backup"),
+        help="Warn in --mode carp if an address is in another state",
     )
 
     options = p.parse_args(argv)

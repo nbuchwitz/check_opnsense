@@ -167,3 +167,14 @@ def gateway(
 def gateways(*items: Dict[str, Any]) -> Dict[str, Any]:
     """Build a routes/gateway/status response."""
     return {"items": list(items), "status": "ok" if items else "failed"}
+
+
+def vip(status: str = "MASTER", subnet: str = "192.0.2.10") -> Dict[str, Any]:
+    """Build a single entry of a diagnostics/interface/get_vip_status response."""
+    return {"interface": "WAN", "vhid": "1", "subnet": subnet, "status": status, "mode": "carp"}
+
+
+def carp(*rows: Dict[str, Any], demotion: str = "0", maintenance: bool = False) -> Dict[str, Any]:
+    """Build a diagnostics/interface/get_vip_status response."""
+    status = {"demotion": demotion, "allow": "1", "maintenancemode": maintenance, "status_msg": ""}
+    return {"rows": list(rows), "carp": status}
