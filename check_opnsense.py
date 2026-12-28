@@ -731,6 +731,51 @@ class GatewaysCheck(CheckOPNsense):
             self.check_message = f"{self.num_items} gateway(s) are online"
 
 
+class OpenVPNCheck(CheckOPNsense):
+    """Check OpenVPN servers and clients."""
+
+    name = "openvpn"
+    endpoint = "openvpn/service/search_sessions"
+    privilege = "Status: OpenVPN"
+    items = "OpenVPN instances"
+
+    def run(self, data: Dict) -> None:
+        """Evaluate the OpenVPN session response."""
+        problems = []
+        seen = set()
+        sessions = 0
+
+        for row in data["rows"]:
+            # Connected clients have their own row with the ID "<instance>_<address>"
+            instance = str(row["id"]).partition("_")[0]
+            name = row.get("description") or instance
+            is_session = bool(row.get("is_client"))
+            if instance not in seen:
+                seen.add(instance)
+                if self.filtered(name, instance):
+                    continue
+
+                status = row.get("status") or "not running"
+                if status in ("ok", "connected"):
+                    self.add(CheckState.OK, f"{row['type']} {name} is up")
+                else:
+                    self.add(CheckState.CRITICAL, f"{row['type']} {name} is down ({status})")
+                    problems.append(name)
+            elif self.excluded([name, instance]):
+                continue
+
+            sessions += is_session
+
+        if problems:
+            self.check_message = f"OpenVPN instances down: {', '.join(problems)}"
+        else:
+            self.check_message = f"{self.num_items} OpenVPN instance(s) are up"
+
+        self.add_perfdata("instances_up", self.counts[CheckState.OK])
+        self.add_perfdata("instances_down", len(problems))
+        self.add_perfdata("client_sessions", sessions)
+
+
 def check_setup(options: argparse.Namespace) -> NoReturn:
     """Test the connection and which modes the API user may use."""
     modes = [CHECKS[options.mode]] if options.mode else list(CHECKS.values())
