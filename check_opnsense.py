@@ -77,6 +77,14 @@ class RequestError(Exception):
     """The API could not be read."""
 
 
+class NoResponseError(RequestError):
+    """Other requests would fail as well."""
+
+
+class AccessDeniedError(RequestError):
+    """The API user lacks a privilege."""
+
+
 def exit_with_state(state: CheckState, message: str, perfdata: Sequence[str] = ()) -> NoReturn:
     """Print a check result and exit with the matching return code."""
     # "|" starts the performance data
@@ -112,6 +120,8 @@ class CheckOPNsense:
     name = ""
     #: API endpoint the check reads its data from
     endpoint = ""
+    #: Privilege the API user needs, as named in the user manager
+    privilege = ""
     #: HTTP method used to read the endpoint
     method = "get"
     #: Default warning and critical threshold. Without it the mode rejects -w and -c.
@@ -179,10 +189,12 @@ class CheckOPNsense:
                 allow_redirects=False,
             )
         except requests.exceptions.RequestException as e:
-            raise RequestError(f"Could not connect to OPNsense: {self.connection_error(e)}") from e
+            raise NoResponseError(
+                f"Could not connect to OPNsense: {self.connection_error(e)}"
+            ) from e
 
         if response.is_redirect:
-            raise RequestError("API request was redirected. Please check --hostname and --port")
+            raise NoResponseError("API request was redirected. Please check --hostname and --port")
 
         if response.ok:
             try:
@@ -193,11 +205,11 @@ class CheckOPNsense:
                 ) from e
 
         if response.status_code == 401:
-            raise RequestError("Could not fetch data from API: invalid API key or secret")
+            raise NoResponseError("Could not fetch data from API: invalid API key or secret")
         if response.status_code == 403:
-            raise RequestError(
+            raise AccessDeniedError(
                 "Could not fetch data from API: Access denied. "
-                "Please check if API user has sufficient permissions."
+                f"The API user needs the privilege '{self.privilege}'"
             )
         raise RequestError(
             f"Could not fetch data from API: HTTP error code was {response.status_code}"
@@ -338,6 +350,7 @@ class UpdatesCheck(CheckOPNsense):
 
     name = "updates"
     endpoint = "core/firmware/status"
+    privilege = "System: Firmware"
 
     def run(self, data: Dict) -> None:
         """Evaluate the firmware status response."""
@@ -384,6 +397,7 @@ class IPsecCheck(CheckOPNsense):
 
     name = "ipsec"
     endpoint = "ipsec/sessions/search_phase1"
+    privilege = "Status: IPsec"
     # Also empty if the IPsec service is not running
     items = "IPsec tunnels"
 
@@ -421,6 +435,7 @@ class InterfacesCheck(CheckOPNsense):
 
     name = "interfaces"
     endpoint = "interfaces/overview/interfaces_info"
+    privilege = "Status: Interfaces"
     items = "interfaces"
 
     def run(self, data: Dict) -> None:
@@ -454,6 +469,7 @@ class ServicesCheck(CheckOPNsense):
 
     name = "services"
     endpoint = "core/service/search"
+    privilege = "Status: Services"
     method = "post"
     data_error = "Could not retrieve services list from API."
     items = "services"
@@ -489,6 +505,7 @@ class WireGuardCheck(CheckOPNsense):
 
     name = "wireguard"
     endpoint = "wireguard/service/show"
+    privilege = "VPN: WireGuard: Status"
     # Seconds since the last handshake, same limit as in OPNsense
     defaults = (300.0, 300.0)
     items = "WireGuard peers"
@@ -531,6 +548,7 @@ class DiskCheck(CheckOPNsense):
 
     name = "disk"
     endpoint = "diagnostics/system/system_disk"
+    privilege = "Lobby: Dashboard"
     defaults = (80.0, 90.0)
     data_error = "No disk data received."
     items = "disks"
@@ -567,6 +585,7 @@ class MemoryCheck(CheckOPNsense):
 
     name = "memory"
     endpoint = "diagnostics/system/system_resources"
+    privilege = "Lobby: Dashboard"
     defaults = (80.0, 90.0)
     data_error = "No memory data received."
 
@@ -591,6 +610,7 @@ class SwapCheck(CheckOPNsense):
 
     name = "swap"
     endpoint = "diagnostics/system/system_swap"
+    privilege = "Lobby: Dashboard"
     defaults = (80.0, 90.0)
     data_error = "No swap data received."
     items = "swap"
@@ -623,6 +643,7 @@ class CPUCheck(CheckOPNsense):
 
     name = "cpu"
     endpoint = "diagnostics/activity/get_activity"
+    privilege = "Diagnostics: System Activity"
     defaults = (80.0, 90.0)
     data_error = "No CPU usage data received."
 
@@ -643,6 +664,7 @@ class LoadCheck(CheckOPNsense):
 
     name = "load"
     endpoint = "diagnostics/activity/get_activity"
+    privilege = "Diagnostics: System Activity"
     defaults = (3.0, 4.0)
     data_error = "No load data received."
 
@@ -662,6 +684,101 @@ class LoadCheck(CheckOPNsense):
             self.check_message = "Load is warning."
         else:
             self.check_message = "Load is ok."
+
+
+def check_setup(options: argparse.Namespace) -> NoReturn:
+    """Test the connection and which modes the API user may use."""
+    modes = [CHECKS[options.mode]] if options.mode else list(CHECKS.values())
+    try:
+        errors = {mode: probe_mode(mode, options) for mode in modes}
+    except NoResponseError as e:
+        print_setup_error(str(e))
+        sys.exit(1)
+
+    print_setup_step("OK", f"Connected to {options.hostname}")
+    if options.api_insecure:
+        print_setup_step("WARNING", "Certificate is not verified (--insecure)")
+    else:
+        print_setup_step("OK", "Certificate is valid")
+    print_setup_step("OK", "API key is accepted")
+    try:
+        information = CheckOPNsense(options).fetch("diagnostics/system/system_information")
+        print_setup_step("OK", information["versions"][0])
+    except (RequestError, *DATA_ERRORS):
+        pass  # Needs a privilege which the selected modes may not need
+
+    # Only a selected mode has to work
+    problem = "FAILED" if options.mode else "WARNING"
+    print_privileges(errors, problem)
+    sys.exit(1 if options.mode and any(errors.values()) else 0)
+
+
+def probe_mode(mode: Type[CheckOPNsense], options: argparse.Namespace) -> Optional[RequestError]:
+    """Get the error for the endpoint of a mode, if there is one."""
+    try:
+        mode(options).fetch(mode.endpoint, mode.method)
+    except NoResponseError:
+        raise
+    except RequestError as e:
+        return e
+
+    return None
+
+
+def print_privileges(
+    errors: Dict[Type[CheckOPNsense], Optional[RequestError]], problem: str
+) -> None:
+    """Print the privileges with the modes which need them, and other errors of the modes."""
+    privileges = {}
+    for mode in errors:
+        privileges.setdefault(mode.privilege, []).append(mode)
+
+    print("\nPrivileges:")
+    missing = False
+    for privilege, modes in privileges.items():
+        usage = f"needed for {', '.join(mode.name for mode in modes)}"
+        if any(isinstance(errors[mode], AccessDeniedError) for mode in modes):
+            missing = True
+            print_setup_step(problem, f"{privilege} is missing", usage)
+        else:
+            print_setup_step("OK", privilege, usage)
+
+    failed = {
+        mode.name: error
+        for mode, error in errors.items()
+        if error and not isinstance(error, AccessDeniedError)
+    }
+    if failed:
+        print("\nModes with errors:")
+        for name, error in failed.items():
+            print_setup_step(problem, f"{name}: {error}")
+
+    if missing:
+        print("\nTo add privileges, edit the API user in System: Access: Users")
+
+
+def print_setup_step(status: str, message: str, details: str = "") -> None:
+    """Print the result of a setup step, with colors if stdout is a terminal."""
+    label = f"{status:<8}"
+    if sys.stdout.isatty() and "NO_COLOR" not in os.environ:
+        color = {"OK": 32, "WARNING": 33}.get(status, 31)
+        label = f"\033[{color}m{label}\033[0m"
+
+    print(f"{label} {message}")
+    if details:
+        print(f"{'':<8} {details}")
+
+
+def print_setup_error(message: str) -> None:
+    """Print an error with a hint."""
+    hints = {
+        "Failed to resolve": "Check --hostname and the DNS server",
+        "Connection": "Check --hostname, --port and the firewall",
+        "Certificate": "Check the CA (--ca-file) and the names in the certificate",
+        "invalid API key": "Check the key and secret, and that the API user is not disabled",
+    }
+    hint = next((hint for text, hint in hints.items() if text in message), "")
+    print_setup_step("FAILED", message, hint)
 
 
 def read_credentials(filename: str) -> Dict[str, str]:
@@ -777,8 +894,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "-m",
         "--mode",
         choices=tuple(CHECKS),
-        required=True,
         help="Mode to use.",
+    )
+    check_opts.add_argument(
+        "--check-setup",
+        action="store_true",
+        default=False,
+        help="Test the connection and the privileges of the API user for all modes, or for --mode",
     )
     check_opts.add_argument(
         "-w",
@@ -840,9 +962,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     except re.error as e:
         p.error(f"--filter-regex is not a valid regular expression: {e}")
 
+    if not options.mode and not options.check_setup:
+        p.error("the following arguments are required: -m/--mode")
+
     load_credentials(p, options)
     validate_ca_file(p, options)
-    validate_thresholds(p, options)
+    if options.mode:
+        validate_thresholds(p, options)
     return options
 
 
@@ -910,6 +1036,9 @@ def main() -> None:
         options = parse_args()
         if options.api_insecure:
             urllib3.disable_warnings(category=InsecureRequestWarning)
+
+        if options.check_setup:
+            check_setup(options)
 
         CHECKS[options.mode](options).check()
     except Exception as e:  # a check plugin must never exit with a traceback

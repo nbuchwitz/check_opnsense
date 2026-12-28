@@ -121,6 +121,7 @@ def test_every_mode_is_registered_with_an_endpoint():
     for mode, check in check_opnsense.CHECKS.items():
         assert check.name == mode
         assert check.endpoint
+        assert check.privilege
         assert check.run is not check_opnsense.CheckOPNsense.run
 
 
@@ -243,6 +244,67 @@ class TestCaFile:
 
         assert result.state is CheckState.UNKNOWN
         assert expected in result.output
+
+
+class TestCheckSetup:
+    """The --check-setup option."""
+
+    @pytest.fixture
+    def api_errors(self, monkeypatch):
+        """Answer all requests, except those to endpoints with an error."""
+        errors = {"core/firmware/status": check_opnsense.AccessDeniedError("denied")}
+
+        def fetch(check, uri, method="get"):
+            if uri in errors:
+                raise errors[uri]
+            return {"versions": ["OPNsense 26.1.8-amd64"]}
+
+        monkeypatch.setattr("check_opnsense.CheckOPNsense.fetch", fetch)
+        return errors
+
+    def run(self, *args):
+        """Return the exit code."""
+        with mock.patch("sys.argv", ["check_opnsense.py", *BASE_ARGS, "--check-setup", *args]):
+            with pytest.raises(SystemExit) as exc:
+                check_opnsense.main()
+        return exc.value.code
+
+    def test_missing_privilege_is_a_warning(self, api_errors, capsys):
+        assert self.run() == 0
+
+        output = capsys.readouterr().out
+        assert "OK       Connected to opnsense.example.com\n" in output
+        assert "OK       OPNsense 26.1.8-amd64\n" in output
+        assert "WARNING  System: Firmware is missing\n         needed for updates\n" in output
+        assert "OK       Status: Interfaces\n" in output
+
+    @pytest.mark.parametrize(
+        ("mode", "code", "expected"),
+        [
+            ("cpu", 0, "OK       Diagnostics"),
+            ("updates", 1, "FAILED   System: Firmware is missing"),
+        ],
+    )
+    def test_single_mode(self, api_errors, capsys, mode, code, expected):
+        assert self.run("-m", mode) == code
+
+        output = capsys.readouterr().out
+        assert expected in output
+        assert output.count("needed for") == 1
+
+    def test_other_errors_are_listed(self, api_errors, capsys):
+        api_errors["core/service/search"] = check_opnsense.RequestError("HTTP error code was 404")
+
+        assert self.run() == 0
+        assert "WARNING  services: HTTP error code was 404" in capsys.readouterr().out
+
+    def test_failed_connection_shows_a_hint(self, api_errors, capsys):
+        api_errors["core/firmware/status"] = check_opnsense.NoResponseError("Connection refused")
+
+        assert self.run() == 1
+        assert capsys.readouterr().out == (
+            "FAILED   Connection refused\n         Check --hostname, --port and the firewall\n"
+        )
 
 
 class TestVersionAndTimeout:
