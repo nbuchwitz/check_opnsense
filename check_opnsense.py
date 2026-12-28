@@ -153,16 +153,8 @@ class CheckOPNsense:
                 # The answer of any other host would be trusted
                 allow_redirects=False,
             )
-        except requests.exceptions.SSLError as e:
-            raise RequestError(
-                "Could not connect to OPNsense: Certificate validation failed"
-            ) from e
-        except requests.exceptions.Timeout as e:
-            raise RequestError("Could not connect to OPNsense: Connection timeout") from e
-        except requests.exceptions.ConnectionError as e:
-            raise RequestError("Could not connect to OPNsense: Connection failed") from e
         except requests.exceptions.RequestException as e:
-            raise RequestError(f"Could not connect to OPNsense: {e}") from e
+            raise RequestError(f"Could not connect to OPNsense: {self.connection_error(e)}") from e
 
         if response.is_redirect:
             raise RequestError("API request was redirected. Please check --hostname and --port")
@@ -185,6 +177,28 @@ class CheckOPNsense:
         raise RequestError(
             f"Could not fetch data from API: HTTP error code was {response.status_code}"
         )
+
+    @staticmethod
+    def connection_error(error: requests.exceptions.RequestException) -> str:
+        """Get a readable reason for a failed connection."""
+        # Often only the text contains the reason
+        text = str(error)
+        if isinstance(error, requests.exceptions.Timeout):
+            return "Connection timeout"
+        if isinstance(error, requests.exceptions.ProxyError):
+            return "Proxy connection failed"
+        if isinstance(error, requests.exceptions.SSLError):
+            details = re.search(r"certificate verify failed: (.+?)\.? \(_ssl", text)
+            reason = f" ({details.group(1)})" if details else ""
+            return f"Certificate validation failed{reason}"
+        if re.search("resolve|resolution|name or service not known|gaierror", text, re.IGNORECASE):
+            return "Failed to resolve hostname"
+        if "refused" in text:
+            return "Connection refused"
+        if isinstance(error, requests.exceptions.ConnectionError):
+            return "Connection failed"
+
+        return text
 
     @property
     def num_items(self) -> int:
