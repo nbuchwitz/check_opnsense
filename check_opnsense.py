@@ -875,6 +875,42 @@ class PfStatesCheck(CheckOPNsense):
         self.add_perfdata("states", current, minimum=0, maximum=limit)
 
 
+class SystemStatusCheck(CheckOPNsense):
+    """Check the problems reported by OPNsense, like crashes."""
+
+    name = "system-status"
+    endpoint = "core/system/status"
+    privilege = "System: Status"
+
+    STATES = {
+        "NOTICE": CheckState.OK,
+        "WARNING": CheckState.WARNING,
+        "ERROR": CheckState.CRITICAL,
+    }
+
+    def run(self, data: Dict) -> None:
+        """Evaluate the system status response."""
+        # "subsystems" is missing if there are no messages
+        overall = data["metadata"]["system"]["status"]
+        for key, status in dict(data.get("subsystems") or {}).items():
+            title = status.get("title") or key
+            if self.filtered(title, key):
+                continue
+
+            state = self.STATES.get(status["status"], CheckState.UNKNOWN)
+            self.add(state, f"{title}: {status['message']}")
+
+        problems = self.num_items - self.counts[CheckState.OK]
+        if problems:
+            self.check_message = f"OPNsense reports {problems} problem(s)"
+        # A number if there are no messages
+        elif overall not in ("OK", 2) and not (self.check_details or self.filtered_items):
+            self.check_result = CheckState.UNKNOWN
+            self.check_message = f"OPNsense reports the status {overall} without details"
+        else:
+            self.check_message = "OPNsense reports no problems"
+
+
 def check_setup(options: argparse.Namespace) -> NoReturn:
     """Test the connection and which modes the API user may use."""
     modes = [CHECKS[options.mode]] if options.mode else list(CHECKS.values())

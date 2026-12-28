@@ -287,3 +287,36 @@ class TestPfStates:
 
     def test_failed_response_is_unknown(self, run_check):
         assert run_check("pf-states", {"result": "failed"}).state is CheckState.UNKNOWN
+
+
+class TestSystemStatus:
+    """Check of the status messages of OPNsense."""
+
+    @pytest.mark.parametrize(
+        ("subsystems", "state"),
+        [
+            ({}, CheckState.OK),
+            ({"override": "NOTICE"}, CheckState.OK),
+            ({"override": "NOTICE", "diskspace": "WARNING"}, CheckState.WARNING),
+            ({"crashreporter": "ERROR", "diskspace": "WARNING"}, CheckState.CRITICAL),
+        ],
+    )
+    def test_status(self, run_check, subsystems, state):
+        result = run_check("system-status", api.system_status(**subsystems))
+
+        assert result.state is state
+        for name in subsystems:
+            assert f"Message of {name}" in result.output
+
+    def test_filtered_message_is_ignored(self, run_check):
+        result = run_check("system-status", api.system_status(firewall="ERROR"), "-f", "firewall")
+
+        assert result.state is CheckState.OK
+
+    def test_status_without_details_is_unknown(self, run_check):
+        response = {"metadata": {"system": {"status": "ERROR"}}, "subsystems": []}
+
+        assert run_check("system-status", response).state is CheckState.UNKNOWN
+
+    def test_unusable_data_is_unknown(self, run_check):
+        assert run_check("system-status", {}).state is CheckState.UNKNOWN
