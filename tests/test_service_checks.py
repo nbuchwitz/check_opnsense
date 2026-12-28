@@ -1,6 +1,7 @@
 """Tests for the check modes covering interfaces, services and tunnels."""
 
 import api_responses as api
+import pytest
 
 from check_opnsense import CheckState
 
@@ -203,7 +204,8 @@ class TestUpdates:
     """Firmware update check."""
 
     def test_up_to_date(self, run_check):
-        result = run_check("updates", api.firmware(status="ok"))
+        """The second response is only used after a refresh."""
+        result = run_check("updates", [api.firmware(), api.firmware(status="update", upgrade=1)])
 
         assert result.state is CheckState.OK
         assert "System up to date" in result.message
@@ -216,16 +218,49 @@ class TestUpdates:
         assert "upgrade_packages=3" in result.perfdata
         assert "available_updates=3" in result.perfdata
 
+    def test_new_release_is_counted(self, run_check):
+        result = run_check("updates", api.firmware(status="upgrade", sets=2))
+
+        assert result.state is CheckState.WARNING
+        assert "available_updates=2" in result.perfdata
+
     def test_update_requiring_reboot_is_critical(self, run_check):
         result = run_check("updates", api.firmware(status="upgrade", status_reboot="1"))
 
         assert result.state is CheckState.CRITICAL
 
-    def test_stale_status_triggers_refresh(self, run_check):
-        """A 'none' status means OPNsense has not checked yet, so we ask it to."""
-        result = run_check("updates", [api.firmware(status="none"), api.firmware(status="ok")])
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            pytest.param({"status": "none", "status_msg": "check first"}, id="never-checked"),
+            pytest.param(api.firmware(age_days=3), id="old"),
+            pytest.param(api.firmware(status="error"), id="failed"),
+            pytest.param({**api.firmware(), "last_check": "unknown"}, id="unknown-age"),
+        ],
+    )
+    def test_missing_result_triggers_refresh(self, run_check, stored):
+        result = run_check("updates", [stored, api.firmware(status="update", upgrade=1)])
 
-        assert result.state is CheckState.OK
+        assert result.state is CheckState.WARNING
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            pytest.param(
+                api.firmware(status="error", status_msg="The repository has been revoked."),
+                id="with-packages",
+            ),
+            pytest.param(
+                {"status": "error", "status_msg": "The repository has been revoked."},
+                id="without-packages",
+            ),
+        ],
+    )
+    def test_failed_update_check_is_unknown(self, run_check, response):
+        result = run_check("updates", response)
+
+        assert result.state is CheckState.UNKNOWN
+        assert "The repository has been revoked." in result.message
 
     def test_incomplete_response_is_unknown(self, run_check):
         result = run_check("updates", {"status": "ok"})

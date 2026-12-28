@@ -1,5 +1,6 @@
-"""Sample API payloads modelled after real OPNsense responses."""
+"""Sample API payloads modelled after the source of the OPNsense API controllers."""
 
+from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
 ACTIVITY_HEADERS = [
@@ -115,13 +116,20 @@ def firmware(
     reinstall: int = 0,
     remove: int = 0,
     status_reboot: str = "0",
+    sets: int = 0,
+    age_days: int = 0,
 ) -> Dict[str, Any]:
     """Build a core/firmware/status response."""
 
     def pkgs(count: int) -> List[Dict[str, str]]:
         return [{"name": f"pkg{i}"} for i in range(count)]
 
+    packages = [f"pkg{i}" for i in range(upgrade + reinstall + remove)]
+    last_check = datetime.now() - timedelta(days=age_days)
     return {
+        "last_check": last_check.strftime("%a %b %e %H:%M:%S CET %Y"),
+        "all_packages": {name: {} for name in packages},
+        "all_sets": {f"set{i}": {} for i in range(sets)},
         "status": status,
         "status_msg": status_msg,
         "status_reboot": status_reboot,

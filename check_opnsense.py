@@ -30,6 +30,7 @@ import math
 import os
 import re
 import sys
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Dict, List, NoReturn, Optional, Sequence, Tuple, Type, Union
 
@@ -46,6 +47,9 @@ VERSION = "0.6.0"
 
 # Default timeout for API requests in seconds
 CHECK_API_TIMEOUT = 30
+
+# Refresh the result of the update check if it is older
+UPDATE_CHECK_MAX_AGE = timedelta(days=1)
 
 # Errors raised when an API response does not have the expected shape or content
 DATA_ERRORS = (KeyError, IndexError, TypeError, ValueError, ZeroDivisionError)
@@ -334,31 +338,42 @@ class UpdatesCheck(CheckOPNsense):
 
     def run(self, data: Dict) -> None:
         """Evaluate the firmware status response."""
-        if data["status"] in ("none", "error"):
-            # no update information available -> trigger check
+        if self.needs_refresh(data):
+            # Contacts the mirror
             data = self.fetch(self.endpoint, method="post")
 
-        has_update = data["status"] in ("update", "upgrade")
-        needs_reboot = data.get("status_reboot", 0) == "1"
+        # The status is also "none" if OPNsense never looked for updates
+        if data["status"] not in ("none", "update", "upgrade") or "upgrade_packages" not in data:
+            raise RequestError(f"Could not check for updates: {data['status_msg']}")
 
-        if has_update:
-            self.check_result = CheckState.WARNING
+        if data["status"] == "none":
+            self.check_message = "System up to date"
+        else:
+            needs_reboot = data.get("status_reboot") == "1"
+            self.check_result = CheckState.CRITICAL if needs_reboot else CheckState.WARNING
             self.check_message = data["status_msg"]
 
-            if needs_reboot:
-                self.check_result = CheckState.CRITICAL
-        else:
-            self.check_message = "System up to date"
+        for name in ("upgrade_packages", "reinstall_packages", "remove_packages"):
+            self.add_perfdata(name, len(data[name]))
+        # Includes new packages and downgrades, or the sets of a new release
+        self.add_perfdata(
+            "available_updates", len(data.get("all_packages") or data.get("all_sets") or ())
+        )
 
-        # Performance data
-        upgrade_packages = len(data["upgrade_packages"])
-        reinstall_packages = len(data["reinstall_packages"])
-        remove_packages = len(data["remove_packages"])
-        available_updates = upgrade_packages + reinstall_packages + remove_packages
-        self.add_perfdata("upgrade_packages", upgrade_packages)
-        self.add_perfdata("reinstall_packages", reinstall_packages)
-        self.add_perfdata("remove_packages", remove_packages)
-        self.add_perfdata("available_updates", available_updates)
+    @staticmethod
+    def needs_refresh(data: Dict) -> bool:
+        """Tell whether the stored result of the last update check is missing, failed or old."""
+        if data["status"] == "error" or "upgrade_packages" not in data:
+            return True
+
+        # "Mon Dec 28 17:53:29 CET 2026", the time zone is ignored
+        try:
+            _, month, day, clock, *_, year = data["last_check"].split()
+            last_check = datetime.strptime(f"{year} {month} {day} {clock}", "%Y %b %d %H:%M:%S")
+        except (KeyError, ValueError):
+            return True
+
+        return datetime.now() - last_check > UPDATE_CHECK_MAX_AGE
 
 
 class IPsecCheck(CheckOPNsense):
