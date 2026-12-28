@@ -30,7 +30,7 @@ import os
 import re
 import sys
 from enum import Enum
-from typing import Dict, List, NoReturn, Optional, Sequence, Tuple, Type
+from typing import Dict, List, NoReturn, Optional, Sequence, Tuple, Type, Union
 
 try:
     import requests
@@ -40,6 +40,8 @@ try:
 except ImportError as e:
     print(f"[UNKNOWN] Missing python module: {e}")
     sys.exit(3)
+
+VERSION = "0.6.0"
 
 # Default timeout for API requests in seconds
 CHECK_API_TIMEOUT = 30
@@ -60,14 +62,27 @@ class CheckState(Enum):
     UNKNOWN = 3
 
 
+class RequestError(Exception):
+    """The API could not be read."""
+
+
+def exit_with_state(state: CheckState, message: str, perfdata: Sequence[str] = ()) -> NoReturn:
+    """Print a check result and exit with the matching return code."""
+    summary, *details = message.rstrip().split("\n")
+    if perfdata:
+        summary += f" | {' '.join(perfdata)}"
+
+    print("\n".join([f"[{state.name}] {summary}", *details]))
+    sys.exit(state.value)
+
+
 class CheckArgumentParser(argparse.ArgumentParser):
     """Argument parser which reports usage errors as a check result."""
 
     def error(self, message: str) -> NoReturn:
         """Exit with UNKNOWN, since a usage error says nothing about the firewall."""
         self.print_usage(sys.stderr)
-        CheckOPNsense.output(CheckState.UNKNOWN, f"Invalid command line: {message}")
-        raise SystemExit(CheckState.UNKNOWN.value)
+        exit_with_state(CheckState.UNKNOWN, f"Invalid command line: {message}")
 
 
 class CheckOPNsense:
@@ -79,7 +94,6 @@ class CheckOPNsense:
     enough to register the mode with --mode.
     """
 
-    VERSION = "0.6.0"
     API_URL = "https://{host}:{port}/api/{uri}"
 
     #: Name of the mode as given to --mode
@@ -109,96 +123,63 @@ class CheckOPNsense:
         self.filtered_items = []
         self.counts = {state: 0 for state in CheckState}
 
-        if self.options.api_insecure:
-            # disable urllib3 warning about insecure requests
-            urllib3.disable_warnings(category=InsecureRequestWarning)
-
-    def check_output(self) -> None:
-        """Print check command output with perfdata and return code."""
-        if self.options.verbose >= 1 and self.filtered_items:
+    def check_output(self) -> NoReturn:
+        """Print the check result and exit."""
+        if self.options.verbose and self.filtered_items:
             self.check_details.append("--- FILTERED ---")
             for item in self.filtered_items:
                 self.check_details.append(f"[FILTER] {item} is excluded by --filter")
 
-        message = self.check_message
-        if self.perfdata:
-            message += self.get_perfdata()
-        if self.check_details:
-            message += "\n" + self.get_check_details()
-
-        self.output(self.check_result, message)
-
-    @staticmethod
-    def output(rc: CheckState, message: str) -> None:
-        """Print message to stdout and exit with given return code."""
-        prefix = rc.name
-        print(f"[{prefix}] {message}")
-        sys.exit(rc.value)
+        message = "\n".join([self.check_message, *self.check_details])
+        exit_with_state(self.check_result, message, self.perfdata)
 
     def get_url(self, command: str) -> str:
         """Get API url for specific command."""
         return self.API_URL.format(host=self.options.hostname, port=self.options.port, uri=command)
 
-    def fetch(self, uri: str, method: str = "get") -> Optional[Dict]:
+    def fetch(self, uri: str, method: str = "get") -> Union[Dict, List]:
         """Fetch the json data of an API endpoint."""
         return self.request(self.get_url(uri), method)
 
-    def request(
-        self,
-        url: str,
-        method: str = "get",
-        data: Optional[Dict] = None,
-        params: Optional[Dict] = None,
-    ) -> Optional[Dict]:
+    def request(self, url: str, method: str = "get") -> Union[Dict, List]:
         """Execute request against OPNsense API and return json data."""
         try:
-            if method == "post":
-                response = requests.post(
-                    url,
-                    verify=not self.options.api_insecure,
-                    auth=(self.options.api_key, self.options.api_secret),
-                    data=data,
-                    timeout=self.options.timeout,
-                )
-            elif method == "get":
-                response = requests.get(
-                    url,
-                    auth=(self.options.api_key, self.options.api_secret),
-                    verify=not self.options.api_insecure,
-                    params=params,
-                    timeout=self.options.timeout,
-                )
-            else:
-                self.output(CheckState.UNKNOWN, f"Unsupported request method: {method}")
-        except requests.exceptions.SSLError:
-            self.output(
-                CheckState.UNKNOWN, "Could not connect to OPNsense: Certificate validation failed"
+            response = requests.request(
+                method,
+                url,
+                auth=(self.options.api_key, self.options.api_secret),
+                verify=not self.options.api_insecure,
+                timeout=self.options.timeout,
             )
-        except requests.exceptions.Timeout:
-            self.output(CheckState.UNKNOWN, "Could not connect to OPNsense: Connection timeout")
-        except requests.exceptions.ConnectionError:
-            self.output(CheckState.UNKNOWN, "Could not connect to OPNsense: Connection failed")
+        except requests.exceptions.SSLError as e:
+            raise RequestError(
+                "Could not connect to OPNsense: Certificate validation failed"
+            ) from e
+        except requests.exceptions.Timeout as e:
+            raise RequestError("Could not connect to OPNsense: Connection timeout") from e
+        except requests.exceptions.ConnectionError as e:
+            raise RequestError("Could not connect to OPNsense: Connection failed") from e
         except requests.exceptions.RequestException as e:
-            self.output(CheckState.UNKNOWN, f"Could not connect to OPNsense: {e}")
+            raise RequestError(f"Could not connect to OPNsense: {e}") from e
 
         if response.ok:
             try:
                 return response.json()
-            except ValueError:
-                self.output(
-                    CheckState.UNKNOWN, "Could not fetch data from API: response is not valid JSON"
-                )
-
-        message = "Could not fetch data from API: "
+            except ValueError as e:
+                raise RequestError(
+                    "Could not fetch data from API: response is not valid JSON"
+                ) from e
 
         if response.status_code == 401:
-            message += "invalid API key or secret"
-        elif response.status_code == 403:
-            message += "Access denied. Please check if API user has sufficient permissions."
-        else:
-            message += f"HTTP error code was {response.status_code}"
-
-        self.output(CheckState.UNKNOWN, message)
+            raise RequestError("Could not fetch data from API: invalid API key or secret")
+        if response.status_code == 403:
+            raise RequestError(
+                "Could not fetch data from API: Access denied. "
+                "Please check if API user has sufficient permissions."
+            )
+        raise RequestError(
+            f"Could not fetch data from API: HTTP error code was {response.status_code}"
+        )
 
     @property
     def num_items(self) -> int:
@@ -262,24 +243,6 @@ class CheckOPNsense:
         """Get the top(1) style header line containing a marker."""
         return next((line for line in data["headers"] if marker in line), "")
 
-    def get_perfdata(self) -> str:
-        """Get perfdata string."""
-        perfdata = ""
-
-        if self.perfdata:
-            perfdata = " | "
-            perfdata += " ".join(self.perfdata)
-
-        return perfdata
-
-    def get_check_details(self) -> str:
-        """Get the detail messages as string."""
-        details = ""
-        for detail in self.check_details:
-            details += f"{detail}\n"
-
-        return details
-
     def run(self, data: Dict) -> None:
         """Turn the API response into a check result."""
         raise NotImplementedError
@@ -290,8 +253,10 @@ class CheckOPNsense:
 
         try:
             self.run(self.fetch(self.endpoint, self.method))
+        except RequestError as e:
+            exit_with_state(CheckState.UNKNOWN, str(e))
         except DATA_ERRORS as e:
-            self.output(CheckState.UNKNOWN, f"{self.data_error} ({e})")
+            exit_with_state(CheckState.UNKNOWN, f"{self.data_error} ({e})")
 
         self.check_output()
 
@@ -699,7 +664,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "-V",
         "--version",
         action="version",
-        version=f"%(prog)s {CheckOPNsense.VERSION}",
+        version=f"%(prog)s {VERSION}",
     )
 
     api_opts = p.add_argument_group("API Options")
@@ -828,9 +793,12 @@ def main() -> None:
     """Run the check command."""
     try:
         options = parse_args()
+        if options.api_insecure:
+            urllib3.disable_warnings(category=InsecureRequestWarning)
+
         CHECKS[options.mode](options).check()
     except Exception as e:  # a check plugin must never exit with a traceback
-        CheckOPNsense.output(CheckState.UNKNOWN, f"Unhandled error: {e}")
+        exit_with_state(CheckState.UNKNOWN, f"Unhandled error: {e}")
 
 
 if __name__ == "__main__":

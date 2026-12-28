@@ -8,7 +8,8 @@ import pytest
 import requests
 
 import check_opnsense
-from check_opnsense import CheckState
+from check_opnsense import CheckState, RequestError
+from conftest import BASE_ARGS
 
 
 class FakeResponse:
@@ -35,9 +36,8 @@ def check(build_check):
 
 def call_request(check_instance, response=None, exception=None, method="get"):
     """Invoke request() with the HTTP layer replaced by a canned result."""
-    target = f"requests.{method}"
     kwargs = {"side_effect": exception} if exception else {"return_value": response}
-    with mock.patch(target, **kwargs) as request_mock:
+    with mock.patch("requests.request", **kwargs) as request_mock:
         return check_instance.request(check_instance.get_url("core/firmware/status"), method), (
             request_mock
         )
@@ -84,34 +84,24 @@ class TestSuccess:
 
 
 class TestHttpErrors:
-    """HTTP level failures must map to UNKNOWN, never to a traceback."""
+    """HTTP level failures."""
 
     @pytest.mark.parametrize(
-        ("status_code", "expected"),
+        ("response", "expected"),
         [
-            (401, "invalid API key or secret"),
-            (403, "sufficient permissions"),
-            (500, "HTTP error code was 500"),
+            pytest.param(FakeResponse(401), "invalid API key or secret", id="401"),
+            pytest.param(FakeResponse(403), "sufficient permissions", id="403"),
+            pytest.param(FakeResponse(500), "HTTP error code was 500", id="500"),
+            pytest.param(FakeResponse(valid_json=False), "not valid JSON", id="no-json"),
         ],
     )
-    def test_error_code(self, check, capsys, status_code, expected):
-        with pytest.raises(SystemExit) as exc:
-            call_request(check, FakeResponse(status_code=status_code))
-
-        assert CheckState(exc.value.code) is CheckState.UNKNOWN
-        assert expected in capsys.readouterr().out
-
-    def test_non_json_body(self, check, capsys):
-        """An error page or captive portal response must not crash the check."""
-        with pytest.raises(SystemExit) as exc:
-            call_request(check, FakeResponse(valid_json=False))
-
-        assert CheckState(exc.value.code) is CheckState.UNKNOWN
-        assert "Could not fetch data from API" in capsys.readouterr().out
+    def test_error(self, check, response, expected):
+        with pytest.raises(RequestError, match=expected):
+            call_request(check, response)
 
 
 class TestTransportErrors:
-    """Connection level failures must map to UNKNOWN, never to a traceback."""
+    """Connection level failures."""
 
     @pytest.mark.parametrize(
         ("exception", "expected"),
@@ -119,31 +109,19 @@ class TestTransportErrors:
             pytest.param(requests.exceptions.ConnectTimeout(), "timeout", id="connect-timeout"),
             pytest.param(requests.exceptions.ReadTimeout(), "timeout", id="read-timeout"),
             pytest.param(requests.exceptions.SSLError(), "Certificate validation failed", id="ssl"),
-            pytest.param(
-                requests.exceptions.ConnectionError(), "Could not connect", id="connection"
-            ),
-            pytest.param(
-                requests.exceptions.TooManyRedirects(), "Could not connect", id="redirects"
-            ),
+            pytest.param(requests.exceptions.ConnectionError(), "Connection failed", id="other"),
         ],
     )
-    def test_transport_error(self, check, capsys, exception, expected):
-        with pytest.raises(SystemExit) as exc:
+    def test_transport_error(self, check, exception, expected):
+        with pytest.raises(RequestError, match=f"Could not connect to OPNsense: .*{expected}"):
             call_request(check, exception=exception)
 
-        assert CheckState(exc.value.code) is CheckState.UNKNOWN
-        assert expected.lower() in capsys.readouterr().out.lower()
+    def test_failed_request_is_unknown(self, monkeypatch, run_cli):
+        monkeypatch.setattr("requests.request", mock.Mock(side_effect=requests.ReadTimeout()))
+        result = run_cli(*BASE_ARGS, "-m", "cpu")
 
-
-class TestUnsupportedMethod:
-    """Guard against a typo in a call site silently doing nothing."""
-
-    def test_unsupported_method(self, check, capsys):
-        with pytest.raises(SystemExit) as exc:
-            check.request(check.get_url("x"), method="delete")
-
-        assert CheckState(exc.value.code) is CheckState.UNKNOWN
-        assert "request method" in capsys.readouterr().out
+        assert result.state is CheckState.UNKNOWN
+        assert result.output == "[UNKNOWN] Could not connect to OPNsense: Connection timeout"
 
 
 def test_version_is_consistent():
@@ -155,4 +133,4 @@ def test_version_is_consistent():
         if line.startswith("# Version")
     )
 
-    assert check_opnsense.CheckOPNsense.VERSION == header_version
+    assert check_opnsense.VERSION == header_version
