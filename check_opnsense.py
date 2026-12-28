@@ -78,7 +78,8 @@ class RequestError(Exception):
 
 def exit_with_state(state: CheckState, message: str, perfdata: Sequence[str] = ()) -> NoReturn:
     """Print a check result and exit with the matching return code."""
-    summary, *details = message.rstrip().split("\n")
+    # "|" starts the performance data
+    summary, *details = message.replace("|", "/").rstrip().split("\n")
     if perfdata:
         summary += f" | {' '.join(perfdata)}"
 
@@ -148,8 +149,9 @@ class CheckOPNsense:
             self.check_details.append("--- FILTERED ---")
             self.check_details += [f"[FILTER] {item} is excluded" for item in self.filtered_items]
 
-        message = "\n".join([self.check_message, *self.check_details])
-        exit_with_state(self.check_result, message, self.perfdata)
+        # Names may contain line breaks
+        lines = [" ".join(line.split()) for line in (self.check_message, *self.check_details)]
+        exit_with_state(self.check_result, "\n".join(lines), self.perfdata)
 
     def get_url(self, command: str) -> str:
         """Get API url for specific command."""

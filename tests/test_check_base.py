@@ -116,6 +116,12 @@ def test_unknown_does_not_hide_a_problem(build_check):
     assert check.check_result is CheckState.WARNING
 
 
+def test_names_cannot_break_the_output(toy_check, capsys):
+    _, output = run_toy({"items": [{"name": "a|b=1\n[OK] c", "wear": 0}]}, capsys=capsys)
+
+    assert output.splitlines() == ["[OK] 1 toy(s) checked", "[OK] a/b=1 [OK] c is worn"]
+
+
 @pytest.mark.parametrize(
     ("label", "expected"),
     [("/var", "/var"), ("/mnt/my disk", "'/mnt/my disk'"), ("it's", "'it''s'"), ("a=b|c", "a_b_c")],
