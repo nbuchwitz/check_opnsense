@@ -112,7 +112,7 @@ Copy `check_opnsense.py` to the plugin directory and install the Python module:
 | `Status: Services` | `services` |
 | `System: Firmware` | `updates` |
 | `System: Gateways` | `gateways` |
-| `System: Status` | `system-status` |
+| `System: Status` | `system-status`, [more](#system-status) to see all messages |
 | `System: Trust: Certificates` | `certificate` |
 | `VPN: WireGuard: Status` | `wireguard` |
 
@@ -416,7 +416,13 @@ Checks the status messages of the web interface. Notices do not alert.
 [CRITICAL] Crash Reporter: An issue was detected and can be reviewed using the firmware crash reporter.
 ```
 
-OPNsense leaves out messages about pages the API user may not open.
+OPNsense hides messages about pages the API user may not open, so the result can be OK despite a problem. Assign these privileges to see all messages:
+
+| Privilege | Messages |
+|-----------|----------|
+| `System: Crash Reporter` | Crashes and PHP errors |
+| `Diagnostics: Log: Firewall: General` | Firewall rules which fail to load |
+| `Services: Unbound` | Incompatible blocklist |
 
 #### `updates`
 
