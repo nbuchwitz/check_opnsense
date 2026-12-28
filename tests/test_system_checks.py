@@ -320,3 +320,35 @@ class TestSystemStatus:
 
     def test_unusable_data_is_unknown(self, run_check):
         assert run_check("system-status", {}).state is CheckState.UNKNOWN
+
+
+class TestTemperature:
+    """Temperature check."""
+
+    def test_highest_value_is_shown(self, run_check):
+        sensors = [
+            {"device": "dev.cpu.0.temperature", "temperature": "45.0"},
+            {"device": "dev.cpu.1.temperature", "temperature": "85.5"},
+        ]
+        result = run_check("temperature", [sensors])
+
+        assert result.state is CheckState.WARNING
+        assert "Highest temperature is 85.5 °C" in result.message
+        assert "dev.cpu.0.temperature=45.0;80.0;90.0" in result.perfdata
+
+    @pytest.mark.parametrize(
+        "reading", [{"temperature": value} for value in ("NaN", "inf", "", None)] + [{}]
+    )
+    def test_invalid_reading_is_unknown(self, run_check, reading):
+        sensors = [{"device": "dev.cpu.0.temperature", **reading}]
+
+        assert run_check("temperature", [sensors]).state is CheckState.UNKNOWN
+
+        sensors.append({"device": "dev.cpu.1.temperature", "temperature": "95.0"})
+        result = run_check("temperature", [sensors])
+        assert result.state is CheckState.CRITICAL
+        assert "Highest temperature is 95.0 °C" in result.message
+        assert "[UNKNOWN] dev.cpu.0.temperature has no valid reading" in result.output
+
+    def test_no_sensors_is_unknown(self, run_check):
+        assert run_check("temperature", [[]]).state is CheckState.UNKNOWN
