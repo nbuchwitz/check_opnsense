@@ -270,3 +270,20 @@ class TestCertificate:
 
         assert result.state is CheckState.UNKNOWN
         assert "must not be above" in result.output
+
+
+class TestPfStates:
+    """State table check."""
+
+    @pytest.mark.parametrize(
+        ("current", "state"),
+        [("100", CheckState.OK), ("850", CheckState.WARNING), ("950", CheckState.CRITICAL)],
+    )
+    def test_usage(self, run_check, current, state):
+        result = run_check("pf-states", {"current": current, "limit": "1000"})
+
+        assert result.state is state
+        assert f"states={current};;;0;1000" in result.perfdata
+
+    def test_failed_response_is_unknown(self, run_check):
+        assert run_check("pf-states", {"result": "failed"}).state is CheckState.UNKNOWN
