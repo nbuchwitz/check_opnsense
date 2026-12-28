@@ -1,5 +1,6 @@
 """Sample API payloads modelled after the source of the OPNsense API controllers."""
 
+import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -178,3 +179,10 @@ def carp(*rows: Dict[str, Any], demotion: str = "0", maintenance: bool = False) 
     """Build a diagnostics/interface/get_vip_status response."""
     status = {"demotion": demotion, "allow": "1", "maintenancemode": maintenance, "status_msg": ""}
     return {"rows": list(rows), "carp": status}
+
+
+def certificate(name: str, days: Optional[int] = 90, in_use: str = "1") -> Dict[str, Any]:
+    """Build a single entry of a trust/cert/search response."""
+    # Half a day more to always get full days
+    valid_to = "" if days is None else str(int(time.time()) + days * 86400 + 43200)
+    return {"descr": name, "commonname": f"{name}.cn", "valid_to": valid_to, "in_use": in_use}
