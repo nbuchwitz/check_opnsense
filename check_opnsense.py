@@ -107,8 +107,8 @@ class CheckOPNsense:
     endpoint = ""
     #: HTTP method used to read the endpoint
     method = "get"
-    #: Warning and critical threshold to use when none are given on the command line
-    defaults: Optional[Tuple[float, float]] = None
+    #: Default warning and critical threshold
+    defaults: Optional[Tuple[Optional[float], Optional[float]]] = None
     #: What the check looks at. Finding none is UNKNOWN.
     items = ""
     #: Reported when the response cannot be read
@@ -260,26 +260,47 @@ class CheckOPNsense:
         self.filtered_items.append(known_names[0] if known_names else "unnamed item")
         return True
 
-    def thresholds(self) -> Tuple[float, float]:
+    @classmethod
+    def thresholds(cls, options: argparse.Namespace) -> Tuple[Optional[float], Optional[float]]:
         """Get the configured thresholds, falling back to the check specific defaults."""
-        warning, critical = self.defaults
-        configured_warning = self.options.threshold_warning
-        configured_critical = self.options.threshold_critical
+        warning, critical = cls.defaults or (None, None)
+        if options.threshold_warning is not None:
+            warning = options.threshold_warning
+        if options.threshold_critical is not None:
+            critical = options.threshold_critical
 
-        return (
-            warning if configured_warning is None else configured_warning,
-            critical if configured_critical is None else configured_critical,
-        )
+        return warning, critical
 
-    @staticmethod
-    def evaluate(value: float, warning: float, critical: float) -> CheckState:
-        """Map a measured value to a check state."""
-        if value >= critical:
-            return CheckState.CRITICAL
-        if value >= warning:
-            return CheckState.WARNING
+    def evaluate(self, value: float) -> CheckState:
+        """Compare a measured value with the thresholds."""
+        warning, critical = self.thresholds(self.options)
+        for limit, state in ((critical, CheckState.CRITICAL), (warning, CheckState.WARNING)):
+            if limit is not None and value >= limit:
+                return state
 
         return CheckState.OK
+
+    def add_perfdata(
+        self,
+        label: str,
+        value: float,
+        unit: str = "",
+        thresholds: bool = False,
+        minimum: Optional[float] = None,
+        maximum: Optional[float] = None,
+    ) -> None:
+        """Add a value to the performance data."""
+        limits = self.thresholds(self.options) if thresholds else (None, None)
+        fields = [
+            f"{value}{unit}",
+            *("" if limit is None else str(limit) for limit in limits),
+            *("" if limit is None else str(limit) for limit in (minimum, maximum)),
+        ]
+
+        label = re.sub(r"[=|\s]+", lambda match: " " if match[0].isspace() else "_", label)
+        if " " in label or "'" in label:
+            label = "'" + label.replace("'", "''") + "'"
+        self.perfdata.append(f"{label}={';'.join(fields).rstrip(';')}")
 
     @staticmethod
     def activity_header(data: Dict, marker: str) -> str:
@@ -333,10 +354,10 @@ class UpdatesCheck(CheckOPNsense):
         reinstall_packages = len(data["reinstall_packages"])
         remove_packages = len(data["remove_packages"])
         available_updates = upgrade_packages + reinstall_packages + remove_packages
-        self.perfdata.append(f"upgrade_packages={upgrade_packages}")
-        self.perfdata.append(f"reinstall_packages={reinstall_packages}")
-        self.perfdata.append(f"remove_packages={remove_packages}")
-        self.perfdata.append(f"available_updates={available_updates}")
+        self.add_perfdata("upgrade_packages", upgrade_packages)
+        self.add_perfdata("reinstall_packages", reinstall_packages)
+        self.add_perfdata("remove_packages", remove_packages)
+        self.add_perfdata("available_updates", available_updates)
 
 
 class IPsecCheck(CheckOPNsense):
@@ -369,8 +390,8 @@ class IPsecCheck(CheckOPNsense):
         else:
             self.check_message = "No IPsec tunnels configured"
 
-        self.perfdata.append(f"tunnels_connected={len(tunnels_connected)}")
-        self.perfdata.append(f"tunnels_disconnected={len(tunnels_disconnected)}")
+        self.add_perfdata("tunnels_connected", len(tunnels_connected))
+        self.add_perfdata("tunnels_disconnected", len(tunnels_disconnected))
 
 
 class InterfacesCheck(CheckOPNsense):
@@ -403,8 +424,8 @@ class InterfacesCheck(CheckOPNsense):
         else:
             self.check_message = f"{interfaces_up} interface(s) are up"
 
-        self.perfdata.append(f"interfaces_up={interfaces_up}")
-        self.perfdata.append(f"interfaces_down={interfaces_down}")
+        self.add_perfdata("interfaces_up", interfaces_up)
+        self.add_perfdata("interfaces_down", interfaces_down)
 
 
 class ServicesCheck(CheckOPNsense):
@@ -435,8 +456,8 @@ class ServicesCheck(CheckOPNsense):
                 stopped_services.append(f"{desc} ({service_id})")
 
         # Performance Data
-        self.perfdata.append(f"services_running={len(running_services)}")
-        self.perfdata.append(f"services_stopped={len(stopped_services)}")
+        self.add_perfdata("services_running", len(running_services))
+        self.add_perfdata("services_stopped", len(stopped_services))
 
         if stopped_services:
             self.check_result = CheckState.CRITICAL
@@ -490,8 +511,8 @@ class WireGuardCheck(CheckOPNsense):
         else:
             self.check_message = f"{online}/{self.num_items} WireGuard peers are online"
 
-        self.perfdata.append(f"peers_online={online}")
-        self.perfdata.append(f"peers_offline={offline}")
+        self.add_perfdata("peers_online", online)
+        self.add_perfdata("peers_offline", offline)
 
 
 class DiskCheck(CheckOPNsense):
@@ -505,51 +526,27 @@ class DiskCheck(CheckOPNsense):
 
     def run(self, data: Dict) -> None:
         """Evaluate the disk usage response."""
-        # Response is of this type:
-        # {
-        #     "devices": [
-        #         {
-        #             "device": "\/dev\/gpt\/rootfs",
-        #             "type": "ufs",
-        #             "blocks": "222G",
-        #             "used": "3.9G",
-        #             "available": "201G",
-        #             "used_pct": 2,
-        #             "mountpoint": "\/"
-        #         }
-        #     ]
-        # }
-
-        warn, crit = self.thresholds()
-
-        for dev in data.get("devices", []):
+        for dev in data["devices"]:
             mountpoint = dev["mountpoint"]
             if self.filtered(mountpoint):
                 continue
 
-            free_space = dev["available"]
-            total_space = dev["blocks"]
             used_pct = dev["used_pct"]
-            available_pct = 100 - float(used_pct)
-
-            state = self.evaluate(used_pct, warn, crit)
+            state = self.evaluate(used_pct)
             qualifier = "" if state is CheckState.OK else "only "
             self.add(
                 state,
-                f"{mountpoint} has {qualifier}{free_space} of {total_space}"
-                f" ({available_pct}%) free disk space",
+                f"{mountpoint} has {qualifier}{dev['available']} of {dev['blocks']}"
+                f" ({100 - float(used_pct)}%) free disk space",
             )
+            self.add_perfdata(mountpoint, used_pct, "%", thresholds=True, minimum=0, maximum=100)
 
-            # Performance data
-            self.perfdata.append(f"{mountpoint}={used_pct}%;{warn};{crit};0;100")
-
-        num_critical = self.counts[CheckState.CRITICAL]
-        num_warning = self.counts[CheckState.WARNING]
-
-        if num_critical:
-            self.check_message = f"Disk space is critically low on {num_critical} disk(s)"
-        elif num_warning:
-            self.check_message = f"Disk space is low on {num_warning} disk(s)"
+        if self.counts[CheckState.CRITICAL]:
+            count = self.counts[CheckState.CRITICAL]
+            self.check_message = f"Disk space is critically low on {count} disk(s)"
+        elif self.counts[CheckState.WARNING]:
+            count = self.counts[CheckState.WARNING]
+            self.check_message = f"Disk space is low on {count} disk(s)"
         else:
             self.check_message = "Disk space is ok"
 
@@ -564,26 +561,18 @@ class MemoryCheck(CheckOPNsense):
 
     def run(self, data: Dict) -> None:
         """Evaluate the memory usage response."""
-        warn, crit = self.thresholds()
-
         memory = data["memory"]
-        total_mem = int(memory.get("total_frmt"))
-        used_mem = int(memory.get("used_frmt"))
-
-        # Check if the system uses ARC (ZFS Cache) and substract it from used memory
-        # since it is filesystem cache that can be cleared by the system to regain space
+        total_mem = int(memory["total_frmt"])
+        # The ARC (ZFS cache) counts as used, but is reclaimable
         arc_mem = int(memory.get("arc_frmt") or 0)
-        used_mem = used_mem - arc_mem
+        used_pct = round((int(memory["used_frmt"]) - arc_mem) / total_mem * 100, 1)
 
-        used_pct = round(float(used_mem / total_mem * 100), 1)
-
-        self.perfdata.append(f"memory={used_pct}%;{warn};{crit};0;100;")
-        if arc_mem > 0:
-            self.perfdata.append(f"arc_size={arc_mem}MB;")
-            self.check_details.append(f"Additional memory used for ARC: {arc_mem}MB")
-
-        self.check_result = self.evaluate(used_pct, warn, crit)
+        self.check_result = self.evaluate(used_pct)
         self.check_message = f"Memory usage is {used_pct}%"
+        self.add_perfdata("memory", used_pct, "%", thresholds=True, minimum=0, maximum=100)
+        if arc_mem > 0:
+            self.add_perfdata("arc_size", arc_mem, "MB")
+            self.check_details.append(f"Additional memory used for ARC: {arc_mem}MB")
 
 
 class SwapCheck(CheckOPNsense):
@@ -597,36 +586,25 @@ class SwapCheck(CheckOPNsense):
 
     def run(self, data: Dict) -> None:
         """Evaluate the swap usage response."""
-        warn, crit = self.thresholds()
+        total = used = 0
 
-        num_devs = 0
-        total_swap = 0
-        total_used_swap = 0
-        total_used_pct = 0
-
-        for dev in data.get("swap", []):
-            swap_device = dev.get("device")
-            if self.filtered(swap_device):
+        for dev in data["swap"]:
+            device = dev["device"]
+            if self.filtered(device):
                 continue
 
-            num_devs += 1
-            swap = int(dev.get("total"))
-            total_swap += swap
+            dev_total, dev_used = int(dev["total"]), int(dev["used"])
+            total += dev_total
+            used += dev_used
 
-            used_swap = int(dev.get("used"))
-            total_used_swap += used_swap
+            used_pct = round(dev_used / dev_total * 100, 1)
+            self.check_details.append(f"Swap usage on {device} is {used_pct}%")
+            self.add_perfdata(device, used_pct, "%", thresholds=True, minimum=0, maximum=100)
 
-            used_pct = round(float(used_swap / swap * 100), 1)
-
-            self.check_details.append(f"Swap usage on {swap_device} is {used_pct}%")
-            # Performance data
-            self.perfdata.append(f"{swap_device}={used_pct}%;{warn};{crit};0;100")
-
-        if num_devs > 0:
-            total_used_pct = round(float(total_used_swap / total_swap * 100), 1)
-
-        self.check_result = self.evaluate(total_used_pct, warn, crit)
-        self.check_message = f"Total swap usage is {total_used_pct}%"
+        if total:
+            total_pct = round(used / total * 100, 1)
+            self.check_result = self.evaluate(total_pct)
+            self.check_message = f"Total swap usage is {total_pct}%"
 
 
 class CPUCheck(CheckOPNsense):
@@ -639,17 +617,14 @@ class CPUCheck(CheckOPNsense):
 
     def run(self, data: Dict) -> None:
         """Evaluate the CPU activity response."""
-        warn, crit = self.thresholds()
-
         # "CPU:  0.0% user,  0.0% nice,  0.4% system,  0.0% interrupt, 99.6% idle"
         tokens = self.activity_header(data, "CPU:").replace(",", " ").split()
         idle_pct = float(tokens[tokens.index("idle") - 1].strip("%"))
         used_pct = round(100.0 - idle_pct, 1)
 
-        self.perfdata.append(f"cpu_usage={used_pct}%;{warn};{crit};0;100")
-
-        self.check_result = self.evaluate(used_pct, warn, crit)
+        self.check_result = self.evaluate(used_pct)
         self.check_message = f"CPU usage is {used_pct}%"
+        self.add_perfdata("cpu_usage", used_pct, "%", thresholds=True, minimum=0, maximum=100)
 
 
 class LoadCheck(CheckOPNsense):
@@ -662,20 +637,13 @@ class LoadCheck(CheckOPNsense):
 
     def run(self, data: Dict) -> None:
         """Evaluate the load average response."""
-        warn, crit = self.thresholds()
-
         # "last pid: 24927;  load averages:  2.06,  0.74,  0.29  up 0+00:00:52    08:44:18"
         marker = "load averages:"
         averages = self.activity_header(data, marker).split(marker)[1].split()
-        loads = {
-            "load1": float(averages[0].strip(",")),
-            "load5": float(averages[1].strip(",")),
-            "load15": float(averages[2].strip(",")),
-        }
-
-        for name, value in loads.items():
-            self.add(self.evaluate(value, warn, crit), f"{name} is {value}")
-            self.perfdata.append(f"{name}={value};{warn};{crit};0;")
+        for index, name in enumerate(("load1", "load5", "load15")):
+            value = float(averages[index].strip(","))
+            self.add(self.evaluate(value), f"{name} is {value}")
+            self.add_perfdata(name, value, thresholds=True, minimum=0)
 
         if self.counts[CheckState.CRITICAL]:
             self.check_message = "Load is critical."
