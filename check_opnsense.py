@@ -296,6 +296,9 @@ class CheckOPNsense:
 
     def evaluate(self, value: float) -> CheckState:
         """Compare a measured value with the thresholds."""
+        if not math.isfinite(value):
+            raise ValueError(f"invalid value {value}")
+
         warning, critical = self.thresholds(self.options)
         for limit, state in ((critical, CheckState.CRITICAL), (warning, CheckState.WARNING)):
             if limit is not None and (value <= limit if self.lower else value >= limit):
@@ -909,6 +912,42 @@ class SystemStatusCheck(CheckOPNsense):
             self.check_message = f"OPNsense reports the status {overall} without details"
         else:
             self.check_message = "OPNsense reports no problems"
+
+
+class TemperatureCheck(CheckOPNsense):
+    """Check the temperature sensors."""
+
+    name = "temperature"
+    endpoint = "diagnostics/system/system_temperature"
+    privilege = "Lobby: Dashboard"
+    defaults = (80.0, 90.0)
+    items = "temperature sensors"
+
+    def run(self, data: List) -> None:
+        """Evaluate the temperature response."""
+        highest = None
+
+        for sensor in data:
+            name = sensor["device"]
+            if self.filtered(name):
+                continue
+
+            try:
+                value = float(sensor["temperature"])
+                state = self.evaluate(value)
+            except (KeyError, TypeError, ValueError):
+                # Must not hide the other sensors
+                self.add(CheckState.UNKNOWN, f"{name} has no valid reading")
+                continue
+
+            self.add(state, f"{name} is {value} °C")
+            self.add_perfdata(name, value, thresholds=True)
+            highest = value if highest is None else max(highest, value)
+
+        if highest is None:
+            self.check_message = "No valid temperature readings"
+        else:
+            self.check_message = f"Highest temperature is {highest} °C"
 
 
 def check_setup(options: argparse.Namespace) -> NoReturn:
