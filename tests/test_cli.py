@@ -220,6 +220,31 @@ class TestCredentials:
         assert "can not be combined" in result.output
 
 
+class TestCaFile:
+    """The --ca-file option."""
+
+    def test_file_is_used_for_verification(self, monkeypatch, build_check):
+        monkeypatch.setattr("ssl.SSLContext.load_verify_locations", lambda *args: None)
+        check = build_check("cpu", "--ca-file", "ca.pem")
+        with mock.patch("requests.request") as request:
+            request.return_value = mock.Mock(ok=True, is_redirect=False, json=lambda: {})
+            check.fetch("some/endpoint")
+
+        assert request.call_args.kwargs["verify"] == "ca.pem"
+
+    @pytest.mark.parametrize(
+        ("content", "expected"), [(None, "No such file"), ("no cert", "valid certificates")]
+    )
+    def test_unusable_file_is_unknown(self, run_cli, tmp_path, content, expected):
+        file = tmp_path / "ca.pem"
+        if content:
+            file.write_text(content)
+        result = run_cli(*BASE_ARGS, "-m", "cpu", "--ca-file", str(file))
+
+        assert result.state is CheckState.UNKNOWN
+        assert expected in result.output
+
+
 class TestVersionAndTimeout:
     """Options which do not belong to a single mode."""
 
