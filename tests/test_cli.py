@@ -166,7 +166,7 @@ class TestVersionAndTimeout:
         result = run_cli("--version")
 
         assert result.state is CheckState.OK
-        assert check_opnsense.CheckOPNsense.VERSION in result.output
+        assert check_opnsense.VERSION in result.output
 
     def test_default_timeout(self):
         options = check_opnsense.parse_args(BASE_ARGS + ["-m", "cpu"])
@@ -176,7 +176,7 @@ class TestVersionAndTimeout:
     def test_timeout_is_passed_to_the_request(self, build_check):
         check = build_check("cpu", "-t", "5")
 
-        with mock.patch("requests.get") as request:
+        with mock.patch("requests.request") as request:
             request.return_value = mock.Mock(ok=True, json=lambda: {})
             check.fetch("some/endpoint")
 
