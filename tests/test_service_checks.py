@@ -59,6 +59,18 @@ class TestInterfaces:
         assert result.state is CheckState.UNKNOWN
         assert "No interfaces found" in result.message
 
+    def test_filter_by_description(self, run_check):
+        row = {**api.interface("em1", status="down"), "description": "LAB", "identifier": "opt1"}
+        rows = api.interfaces(api.interface("em0"), row)
+
+        assert "em1 (LAB) is down" in run_check("interfaces", rows).output
+        assert run_check("interfaces", rows, "-f", "LAB").state is CheckState.OK
+
+    def test_associated_wireless_interface_is_up(self, run_check):
+        result = run_check("interfaces", api.interfaces(api.interface("ath0", "associated")))
+
+        assert result.state is CheckState.OK
+
     def test_down_interface_is_listed_once(self, run_check):
         result = run_check("interfaces", api.interfaces(api.interface("em0", status="down")))
 

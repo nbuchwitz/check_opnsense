@@ -423,28 +423,27 @@ class InterfacesCheck(CheckOPNsense):
     def run(self, data: Dict) -> None:
         """Evaluate the interface response."""
         for row in data["rows"]:
-            device = row.get("device", None)
-            if self.filtered(device):
+            if not row.get("enabled"):
                 continue
 
-            if not row.get("enabled", False):
+            device, description = row["device"], row.get("description")
+            if self.filtered(device, description, row.get("identifier")):
                 continue
 
-            if row.get("status", "Down") == "up":
-                self.add(CheckState.OK, f"interface {device} is up")
+            name = f"{device} ({description})" if description else device
+            # Wireless interfaces are "associated"
+            if row.get("status") in ("up", "associated"):
+                self.add(CheckState.OK, f"interface {name} is up")
             else:
-                self.add(CheckState.CRITICAL, f"interface {device} is down")
+                self.add(CheckState.CRITICAL, f"interface {name} is down")
 
-        interfaces_up = self.counts[CheckState.OK]
-        interfaces_down = self.counts[CheckState.CRITICAL]
-
-        if interfaces_down:
-            self.check_message = f"{interfaces_down} interface(s) are down"
-        else:
-            self.check_message = f"{interfaces_up} interface(s) are up"
-
-        self.add_perfdata("interfaces_up", interfaces_up)
-        self.add_perfdata("interfaces_down", interfaces_down)
+        up = self.counts[CheckState.OK]
+        down = self.counts[CheckState.CRITICAL]
+        self.check_message = (
+            f"{down} interface(s) are down" if down else f"{up} interface(s) are up"
+        )
+        self.add_perfdata("interfaces_up", up)
+        self.add_perfdata("interfaces_down", down)
 
 
 class ServicesCheck(CheckOPNsense):
