@@ -352,3 +352,28 @@ class TestTemperature:
 
     def test_no_sensors_is_unknown(self, run_check):
         assert run_check("temperature", [[]]).state is CheckState.UNKNOWN
+
+
+class TestUptime:
+    """Uptime check."""
+
+    @pytest.mark.parametrize(
+        ("uptime", "seconds"),
+        [("12 days, 03:04:05", 1047845), ("00:05:10", 310), ("1 day, 23:59:59", 172799)],
+    )
+    def test_uptime_is_parsed(self, run_check, uptime, seconds):
+        result = run_check("uptime", {"uptime": uptime})
+
+        assert result.state is CheckState.OK
+        assert f"uptime={seconds}s;;;0" in result.perfdata
+
+    @pytest.mark.parametrize(
+        "uptime", ["N/A", "", "12 days", "05:10", "24:00:00", "00:60:00", "00:00:60"]
+    )
+    def test_invalid_uptime_is_unknown(self, run_check, uptime):
+        assert run_check("uptime", {"uptime": uptime}).state is CheckState.UNKNOWN
+
+    def test_recent_reboot(self, run_check):
+        result = run_check("uptime", {"uptime": "00:05:10"}, "-w", "600")
+
+        assert result.state is CheckState.WARNING
