@@ -855,6 +855,26 @@ class CertificateCheck(CheckOPNsense):
             self.check_message = f"{self.num_items} certificate(s) are valid"
 
 
+class PfStatesCheck(CheckOPNsense):
+    """Check the usage of the firewall state table."""
+
+    name = "pf-states"
+    endpoint = "diagnostics/firewall/pf_states"
+    privilege = "Lobby: Dashboard"
+    defaults = (80.0, 90.0)
+    data_error = "No state table data received."
+
+    def run(self, data: Dict) -> None:
+        """Evaluate the state table response."""
+        current, limit = int(data["current"]), int(data["limit"])
+        used_pct = round(current / limit * 100, 1)
+
+        self.check_result = self.evaluate(used_pct)
+        self.check_message = f"State table usage is {used_pct}% ({current} of {limit})"
+        self.add_perfdata("usage", used_pct, "%", thresholds=True, minimum=0, maximum=100)
+        self.add_perfdata("states", current, minimum=0, maximum=limit)
+
+
 def check_setup(options: argparse.Namespace) -> NoReturn:
     """Test the connection and which modes the API user may use."""
     modes = [CHECKS[options.mode]] if options.mode else list(CHECKS.values())
