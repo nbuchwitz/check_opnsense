@@ -186,3 +186,18 @@ def certificate(name: str, days: Optional[int] = 90, in_use: str = "1") -> Dict[
     # Half a day more to always get full days
     valid_to = "" if days is None else str(int(time.time()) + days * 86400 + 43200)
     return {"descr": name, "commonname": f"{name}.cn", "valid_to": valid_to, "in_use": in_use}
+
+
+def system_status(**subsystems: str) -> Dict[str, Any]:
+    """Build a core/system/status response with the status of the given subsystems."""
+    order = ("ERROR", "WARNING", "NOTICE", "OK")
+    worst = min(subsystems.values(), key=order.index, default="OK")
+    # Without messages it is the number of the status
+    overall = worst if subsystems else 2
+    response = {"metadata": {"system": {"status": overall}, "subsystems": []}}
+    if subsystems:
+        response["subsystems"] = {
+            name: {"title": name.title(), "status": status, "message": f"Message of {name}"}
+            for name, status in subsystems.items()
+        }
+    return response
