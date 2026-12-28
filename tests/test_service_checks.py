@@ -199,18 +199,40 @@ class TestWireGuard:
     def test_offline_is_critical(self, run_check):
         result = run_check(
             "wireguard",
-            api.wireguard(api.peer("peer-a"), api.peer("peer-b", status="offline")),
+            api.wireguard(api.peer("peer-a"), api.peer("peer-b", age=None)),
         )
 
         assert result.state is CheckState.CRITICAL
         assert "1/2 WireGuard peers are offline" in result.message
+
+    def test_lost_peer_is_critical(self, run_check):
+        result = run_check("wireguard", api.wireguard(api.peer("peer-a", age=812)))
+
+        assert result.state is CheckState.CRITICAL
+        assert "last handshake 812s ago" in result.output
+
+    def test_peer_which_never_connected(self, run_check):
+        peer = {**api.peer("peer-a", age=None), "endpoint": "(none)"}
+
+        assert (
+            "peer-a is offline (no handshake yet)"
+            in run_check("wireguard", api.wireguard(peer)).output
+        )
+
+    def test_handshake_age_is_configurable(self, run_check):
+        """Idle peers without keepalive have no recent handshake."""
+        result = run_check(
+            "wireguard", api.wireguard(api.peer("peer-a", age=812)), "-w", "3600", "-c", "7200"
+        )
+
+        assert result.state is CheckState.OK
 
     def test_interfaces_are_not_treated_as_peers(self, run_check):
         result = run_check(
             "wireguard",
             api.wireguard(
                 api.peer("peer-a"),
-                api.peer("wg0", status="offline", wg_type="interface"),
+                api.peer("wg0", age=None, wg_type="interface"),
             ),
         )
 
@@ -227,7 +249,7 @@ class TestWireGuard:
     def test_filtered_peer_is_ignored(self, run_check):
         result = run_check(
             "wireguard",
-            api.wireguard(api.peer("peer-a"), api.peer("peer-b", status="offline")),
+            api.wireguard(api.peer("peer-a"), api.peer("peer-b", age=None)),
             "-f",
             "peer-b",
         )

@@ -106,11 +106,14 @@ def wireguard(*rows: Dict[str, Any]) -> Dict[str, Any]:
     return {"rows": list(rows)}
 
 
-def peer(name: str, status: str = "online", wg_type: str = "peer") -> Dict[str, Any]:
+def peer(name: str, age: Optional[int] = 60, wg_type: str = "peer") -> Dict[str, Any]:
     """Build a single WireGuard entry."""
+    status = "offline" if age is None else "online" if age <= 300 else "stale"
     return {
         "name": name,
         "type": wg_type,
+        "public-key": f"{name}-key",
+        "latest-handshake-age": age,
         "peer-status": status,
         "endpoint": "203.0.113.1:51820",
     }

@@ -486,32 +486,39 @@ class WireGuardCheck(CheckOPNsense):
 
     name = "wireguard"
     endpoint = "wireguard/service/show"
+    # Seconds since the last handshake, same limit as in OPNsense
+    defaults = (300.0, 300.0)
     items = "WireGuard peers"
 
     def run(self, data: Dict) -> None:
         """Evaluate the WireGuard response."""
-        for wgs in data["rows"]:
-            if wgs.get("type", "peer") != "peer":
+        for row in data["rows"]:
+            if row.get("type", "peer") != "peer":
                 continue
 
-            name = wgs.get("name", "unknown")
-            if self.filtered(name):
+            name = row.get("name") or row.get("public-key") or "unknown"
+            if self.filtered(name, row.get("public-key")):
                 continue
 
-            endpoint = wgs.get("endpoint", "unknown")
-            if wgs.get("peer-status", "offline") == "online":
-                self.add(CheckState.OK, f"Peer {name} is online ({endpoint})")
+            age = row.get("latest-handshake-age")
+            if age is not None:
+                state = self.evaluate(age)
+                details = f"last handshake {age}s ago"
             else:
-                self.add(CheckState.CRITICAL, f"Peer {name} is offline ({endpoint})")
+                online = row.get("peer-status") == "online"
+                state = CheckState.OK if online else CheckState.CRITICAL
+                details = "" if online else "no handshake yet"
+
+            status = "online" if state is CheckState.OK else "offline"
+            # "(none)" if the peer never connected
+            endpoint = row.get("endpoint")
+            details = ", ".join(part for part in (endpoint, details) if part and part != "(none)")
+            self.add(state, f"Peer {name} is {status} ({details})")
 
         online = self.counts[CheckState.OK]
-        offline = self.counts[CheckState.CRITICAL]
-
-        if offline:
-            self.check_message = f"{offline}/{self.num_items} WireGuard peers are offline"
-        else:
-            self.check_message = f"{online}/{self.num_items} WireGuard peers are online"
-
+        offline = self.num_items - online
+        count, status = (offline, "offline") if offline else (online, "online")
+        self.check_message = f"{count}/{self.num_items} WireGuard peers are {status}"
         self.add_perfdata("peers_online", online)
         self.add_perfdata("peers_offline", offline)
 
