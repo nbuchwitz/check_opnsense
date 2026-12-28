@@ -29,6 +29,7 @@ import argparse
 import math
 import os
 import re
+import ssl
 import sys
 from datetime import datetime, timedelta
 from enum import Enum
@@ -172,7 +173,7 @@ class CheckOPNsense:
                 method,
                 url,
                 auth=(self.options.api_key, self.options.api_secret),
-                verify=not self.options.api_insecure,
+                verify=self.options.api_ca_file or not self.options.api_insecure,
                 timeout=self.options.timeout,
                 # The answer of any other host would be trusted
                 allow_redirects=False,
@@ -754,7 +755,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         default=CHECK_API_TIMEOUT,
         help=f"API request timeout in seconds (default: {CHECK_API_TIMEOUT})",
     )
-    api_opts.add_argument(
+    tls_opts = api_opts.add_mutually_exclusive_group()
+    tls_opts.add_argument(
+        "--ca-file",
+        dest="api_ca_file",
+        metavar="FILE",
+        help="Verify the HTTPS certificate with the CA certificates in this PEM file",
+    )
+    tls_opts.add_argument(
         "-k",
         "--insecure",
         dest="api_insecure",
@@ -833,6 +841,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         p.error(f"--filter-regex is not a valid regular expression: {e}")
 
     load_credentials(p, options)
+    validate_ca_file(p, options)
     validate_thresholds(p, options)
     return options
 
@@ -862,6 +871,19 @@ def load_credentials(p: CheckArgumentParser, options: argparse.Namespace) -> Non
             "API key and secret are required, either with --credentials-file, "
             "$OPNSENSE_API_KEY and $OPNSENSE_API_SECRET or --api-key and --api-secret"
         )
+
+
+def validate_ca_file(p: CheckArgumentParser, options: argparse.Namespace) -> None:
+    """Exit with an error if the CA file is not usable."""
+    if options.api_ca_file is None:
+        return
+
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(options.api_ca_file)
+    except ssl.SSLError:
+        p.error(f"CA file '{options.api_ca_file}' does not contain valid certificates")
+    except OSError as e:
+        p.error(f"Could not read CA file '{options.api_ca_file}': {e.strerror}")
 
 
 def validate_thresholds(p: CheckArgumentParser, options: argparse.Namespace) -> None:
