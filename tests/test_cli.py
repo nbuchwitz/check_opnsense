@@ -177,7 +177,7 @@ class TestVersionAndTimeout:
         check = build_check("cpu", "-t", "5")
 
         with mock.patch("requests.request") as request:
-            request.return_value = mock.Mock(ok=True, json=lambda: {})
+            request.return_value = mock.Mock(ok=True, is_redirect=False, json=lambda: {})
             check.fetch("some/endpoint")
 
         assert request.call_args.kwargs["timeout"] == 5
